@@ -21,7 +21,7 @@ CHUNK_BYTES = 32768
 CHUNK_RETRIES = 3
 RESUME_ROUNDS = 3            # full resume passes before giving up
 POLL_EVERY_S = 2
-POLL_TIMEOUT_S = 120
+POLL_TIMEOUT_S = 240        # generous: the first session after a restart loads models
 WIFI_TIMEOUT_S = 15
 
 # Pins - Adafruit ESP32 Feather V2 + 2.4" TFT FeatherWing V2 (see the plan's pin map)

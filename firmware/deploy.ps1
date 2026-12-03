@@ -1,11 +1,11 @@
 # Flash the NeuroLinguist Edge firmware to the board (PowerShell, from this folder).
 #
 #   First time (setup.sh on the VM prints this exact line with your IP and key):
-#     .\deploy.ps1 -Port COM3 -Ssid "hotspot" -Password "pass" -BridgeUrl "http://IP:5000" -DeviceKey "KEY"
+#     powershell -ExecutionPolicy Bypass -File .\deploy.ps1 -Port COM3 -Ssid "hotspot" -Password "pass" -BridgeUrl "http://IP:5000" -DeviceKey "KEY"
 #   Later updates (secrets.py already written):
-#     .\deploy.ps1 -Port COM3
+#     powershell -ExecutionPolicy Bypass -File .\deploy.ps1 -Port COM3
 #   Hardware bring-up first, without starting the app on boot:
-#     .\deploy.ps1 -Port COM3 -NoMain ;  mpremote connect COM3 run bringup.py
+#     powershell -ExecutionPolicy Bypass -File .\deploy.ps1 -Port COM3 -NoMain ;  mpremote connect COM3 run bringup.py
 param(
     [string]$Port = "COM3",
     [string]$Ssid, [string]$Password, [string]$BridgeUrl, [string]$DeviceKey,

@@ -10,7 +10,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
+# CPU-only torch first: otherwise sentence-transformers pulls ~4 GB of CUDA libraries.
+RUN pip install --no-cache-dir torch==2.7.1 --index-url https://download.pytorch.org/whl/cpu \
+ && pip install --no-cache-dir -r requirements.txt
 
 # spaCy 3.7's `spacy download` command points to a GitHub release URL that 404s.
 # Install the model wheel directly to avoid that broken download path.

@@ -11,7 +11,7 @@ Columbia University, EECS E4764 AIoT, Fall 2026. Wassim Kassem, Parnika Dasgupta
 **1. Server (on the GCP VM, about 10 minutes the first time)**
 
 ```bash
-git clone https://github.com/<you>/neurolinguist-edge && cd neurolinguist-edge && ./setup.sh
+git clone https://github.com/wassimkassem/neurolinguist-edge && cd neurolinguist-edge && bash setup.sh
 ```
 
 `setup.sh` installs Docker, creates a random device key, builds and starts both services, pushes a synthetic speech sample through the whole pipeline, and prints the exact flashing command for step 3. The VM needs TCP port 5000 open (firewall rule `allow-flask-5000`).
@@ -38,8 +38,9 @@ No other wiring: the screen and card slot ride on the Wing, and the start button
 **3. Firmware (Windows PowerShell, from `firmware/`)**
 
 ```powershell
-.\deploy.ps1 -Port COM3 -NoMain ; mpremote connect COM3 run bringup.py     # hardware check, once
-.\deploy.ps1 -Port COM3 -Ssid "hotspot" -Password "pass" -BridgeUrl "http://IP:5000" -DeviceKey "KEY"
+powershell -ExecutionPolicy Bypass -File .\deploy.ps1 -Port COM3 -NoMain     # bring-up files only
+mpremote connect COM3 run bringup.py                                          # hardware check, once
+powershell -ExecutionPolicy Bypass -File .\deploy.ps1 -Port COM3 -Ssid "hotspot" -Password "pass" -BridgeUrl "http://IP:5000" -DeviceKey "KEY"
 ```
 
 The second line is printed by `setup.sh` with your IP and key filled in. `bringup.py` checks the display, I2C, storage speed, mic level, and an exact 60 s recording, and prints the fix for anything that fails.

@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # NeuroLinguist Edge - one-command server setup on the GCP VM (Ubuntu 22.04).
-#   git clone https://github.com/<you>/neurolinguist-edge && cd neurolinguist-edge && ./setup.sh
+#   git clone https://github.com/wassimkassem/neurolinguist-edge && cd neurolinguist-edge && bash setup.sh
 # Safe to run again: keeps the existing device key and rebuilds what changed.
 set -euo pipefail
 cd "$(dirname "$0")"
@@ -31,12 +31,14 @@ curl -fs localhost:5001/health >/dev/null || { echo "classifier did not start: s
 
 say "5/5 Smoke test: synthetic speech through the whole pipeline"
 if ! command -v espeak-ng >/dev/null 2>&1; then
-  sudo apt-get install -y -qq espeak-ng >/dev/null
+  sudo apt-get update -qq
+  sudo apt-get install -y -qq -o DPkg::Lock::Timeout=300 espeak-ng >/dev/null
 fi
 espeak-ng -s 140 -w /tmp/nl_smoke.wav \
   "The boy is, uh, taking cookies from the jar. The stool is falling over. The mother is drying a plate and the water is running over the sink."
 SID=$(curl -fs -H "X-Device-Key: ${KEY}" -F audio=@/tmp/nl_smoke.wav localhost:5000/v1/upload_wav \
-      | python3 -c 'import sys, json; print(json.load(sys.stdin)["session_id"])')
+      | python3 -c 'import sys, json; print(json.load(sys.stdin)["session_id"])') \
+  || { echo "upload failed: sudo docker compose logs bridge"; exit 1; }
 for i in $(seq 1 100); do
   R=$(curl -fs -H "X-Device-Key: ${KEY}" "localhost:5000/v1/sessions/${SID}/result")
   echo "$R" | grep -q '"processing"' || break
@@ -56,8 +58,9 @@ cat <<EOF
 
  On your laptop, in firmware/ (PowerShell), flash the board with:
 
-   .\\deploy.ps1 -Port COM3 -Ssid "<hotspot name>" -Password "<hotspot password>" \`
-       -BridgeUrl "http://${IP}:5000" -DeviceKey "${KEY}"
+   powershell -ExecutionPolicy Bypass -File .\\deploy.ps1 -Port COM3 -Ssid "<hotspot name>" -Password "<hotspot password>" -BridgeUrl "http://${IP}:5000" -DeviceKey "${KEY}"
+
+ (If the password contains \$ or a backtick, put it in single quotes instead.)
 
  Keep this IP across VM restarts (run once, in Cloud Shell):
    gcloud compute addresses create neurolinguist-ip --addresses=${IP} --region=${ZONE%-*}
