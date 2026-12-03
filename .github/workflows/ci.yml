@@ -1,0 +1,21 @@
+name: ci
+on: [push, pull_request]
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Install
+        run: pip install flask==3.0.0 requests==2.32.3 waitress==3.0.2 pytest mpy-cross
+      - name: Bridge and device-simulation tests
+        run: pytest -q bridge/tests firmware/tests
+        env:
+          SKIP_WARMUP: "1"
+      - name: Firmware compiles for the ESP32 (xtensawin, viper included)
+        run: |
+          for f in firmware/*.py firmware/lib/*.py; do
+            python -m mpy_cross -march=xtensawin "$f" -o /tmp/out.mpy
+          done

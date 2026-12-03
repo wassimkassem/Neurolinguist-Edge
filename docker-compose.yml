@@ -1,0 +1,27 @@
+# One command on the VM:   docker compose up -d --build
+services:
+  classifier:
+    build: ./classifier/app
+    ports:
+      - "127.0.0.1:5001:5000"      # reachable from the VM only; the bridge is the public face
+    restart: unless-stopped
+
+  bridge:
+    build:
+      context: .
+      dockerfile: bridge/Dockerfile
+      args:
+        ASR_MODEL: ${ASR_MODEL:-small.en}
+    ports:
+      - "5000:5000"
+    environment:
+      - CLASSIFIER_URL=http://classifier:5000
+      - DEVICE_KEY=${DEVICE_KEY:?set DEVICE_KEY in .env}
+      - ASR_MODEL=${ASR_MODEL:-small.en}
+      - PAUSE_DOTS=${PAUSE_DOTS:-0}
+      - DATA_DIR=/data/sessions
+    volumes:
+      - ./data:/data
+    depends_on:
+      - classifier
+    restart: unless-stopped

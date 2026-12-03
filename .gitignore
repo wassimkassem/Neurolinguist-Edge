@@ -1,0 +1,10 @@
+data/
+.env
+firmware/secrets.py
+__pycache__/
+*.pyc
+.pytest_cache/
+*.wav
+*.mp3
+!tools/samples/*.wav
+pitt/

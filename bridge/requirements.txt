@@ -1,0 +1,4 @@
+flask==3.0.0
+requests==2.32.3
+faster-whisper==1.2.1
+waitress==3.0.2
