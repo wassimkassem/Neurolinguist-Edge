@@ -68,7 +68,7 @@ def ram_seconds():
     return max(0, (gc.mem_free() - 200 * 1024) // per_s)
 
 
-def record(path, seconds, button, on_tick=None, to_ram=None):
+def record(path, seconds, button, on_tick=None, to_ram=None, on_save=None):
     """Record to path until `seconds` pass or the button is pressed.
 
     to_ram=True captures into RAM and writes the file after the button press. Internal
@@ -148,6 +148,8 @@ def record(path, seconds, button, on_tick=None, to_ram=None):
         with open(path, "wb") as f:
             f.write(wav_header(total))
             for i in range(0, total, 32768):
+                if on_save:
+                    on_save(i / max(total, 1))
                 f.write(ram_mv[i:min(i + 32768, total)])
         ram = ram_mv = None
     else:

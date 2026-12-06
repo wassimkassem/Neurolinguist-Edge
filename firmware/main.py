@@ -57,7 +57,8 @@ def session(scr):
     # Record
     path = storage.new_recording_path()
     nbytes = audio.record(path, seconds, button,
-                          on_tick=lambda s, p: scr.recording(s, seconds, p))
+                          on_tick=lambda s, p: scr.recording(s, seconds, p),
+                          on_save=lambda f: scr.progress("Saving", f))
     while button.value() == 0:                     # let go of the stop press
         time.sleep_ms(20)
     if nbytes < config.SAMPLE_RATE * (config.BITS // 8) * MIN_SECONDS:
