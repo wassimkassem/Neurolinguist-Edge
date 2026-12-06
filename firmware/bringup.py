@@ -19,7 +19,7 @@ def step_display(spi):
         for i, c in enumerate((scr.RED, scr.GREEN, scr.ACCENT, scr.WHITE)):
             scr.d.fill_rectangle(i * 80, 0, 80, 120, c)
         scr.title(8, 140, "R  G  B  W")
-        scr.text(8, 180, "Bars should read red, green, blue, white.")
+        scr.text(8, 180, "Bars: red, green, blue, white.")
         print("step 2: TFT. Bars must read red, green, blue, white, left to right.")
         print("        rotated/mirrored -> change TFT_ROTATION / TFT_MIRROR; red and blue swapped -> TFT_BGR")
     else:

@@ -64,9 +64,12 @@ class TftScreen:
         self.d.clear(self.BLACK)
 
     def text(self, x, y, s, color=None, bg=0):
+        # The panel wraps any row wider than 320 px into garbage: clip to the screen.
+        s = s[:max(0, (self.W - x) // 8)]
         self.d.draw_text8x8(x, y, s, self.WHITE if color is None else color, bg)
 
     def title(self, x, y, s, color=None):
+        s = s[:max(0, (self.W - x) // 12)]
         self.d.draw_text(x, y, s, self.big, self.WHITE if color is None else color)
 
     def center_title(self, y, s, color=None):
