@@ -41,6 +41,9 @@ def mount(spi):
         mode = "sd"
     except Exception as e:                      # no card, wrong format, wiring
         print("microSD unavailable ({}); recording to internal flash".format(e))
+        # The SD driver drops the shared bus to 100 kHz for card init and leaves it
+        # there when no card answers; restore it or every TFT redraw takes ~2.5 s.
+        spi.init(baudrate=config.SPI_BAUD, polarity=0, phase=0)
         ROOT = "/rec"
         mode = "flash"
     _mkdir(ROOT)
