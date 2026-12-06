@@ -19,6 +19,23 @@ def _to16(src: ptr32, dst: ptr16, n: int):
 
 
 @micropython.viper
+def _to16_at(src: ptr32, dst: ptr16, off: int, n: int) -> int:
+    # Same conversion, written straight into the RAM recording at sample offset `off`
+    # (no slice copy: memoryview slice assignment into a 1.8 MB buffer is far too slow).
+    # Returns the block's peak magnitude.
+    m = 0
+    for i in range(n):
+        v = src[i] >> 16
+        dst[off + i] = v
+        v = v & 0xFFFF
+        if v > 32767:
+            v = 65536 - v
+        if v > m:
+            m = v
+    return m
+
+
+@micropython.viper
 def _peak16(buf: ptr16, n: int) -> int:
     m = 0
     for i in range(n):
@@ -118,18 +135,20 @@ def record(path, seconds, button, on_tick=None, to_ram=None, on_save=None):
                 break
             n = mic.readinto(raw)
             if bits == 16:
-                _to16(raw, pcm, n // 4)
                 take = min(n // 2, limit - total)      # stop exactly at the limit
-                chunk = pcm_mv[:take]
-                p = _peak16(pcm, take // 2)
+                if to_ram:
+                    p = _to16_at(raw, ram, total // 2, take // 2)
+                else:
+                    _to16(raw, pcm, n // 4)
+                    f.write(pcm_mv[:take])
+                    p = _peak16(pcm, take // 2)
             else:
                 take = min(n, limit - total)
-                chunk = raw_mv[:take]
+                if to_ram:
+                    ram_mv[total:total + take] = raw_mv[:take]
+                else:
+                    f.write(raw_mv[:take])
                 p = _peak32(raw, take // 4)
-            if to_ram:
-                ram_mv[total:total + take] = chunk
-            else:
-                f.write(chunk)
             total += take
             if p > peak:
                 peak = p

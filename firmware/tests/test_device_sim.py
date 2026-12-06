@@ -139,4 +139,4 @@ def test_streaming_and_ram_paths_write_identical_files(stack):
     stack.audio.record(b, 2, stack.Pin(38, value=1), to_ram=False)
     da, db = open(a, "rb").read(), open(b, "rb").read()
     assert len(da) == len(db) == 2 * 16000 * 2 + 44
-    assert da[:44] == db[:44]
+    assert da == db                     # byte-identical audio from both paths
