@@ -125,6 +125,12 @@ class TftScreen:
                        (x + r, y + h - r - 1), (x + w - r - 1, y + h - r - 1)):
             d.fill_circle(cx, cy, r, color)
 
+    def arrow(self, cx, y, up, color, size=5):
+        """Solid triangle, apex up (above the mean) or down (below)."""
+        for i in range(size):
+            w = 2 * (i if up else size - 1 - i) + 1
+            self.d.fill_rectangle(cx - w // 2, y + i, w, 1, color)
+
     def bar(self, x, y, w, h, frac, color=None, track=None):
         frac = 0 if frac < 0 else 1 if frac > 1 else frac
         fill = int(w * frac)
@@ -296,20 +302,26 @@ class TftScreen:
         # confidence bar
         self.text(14, 90, "Model confidence", self.GREY)
         self.bar(150, 90, 156, 8, (conf or 0) / 100, col)
-        # features: diverging bars around z = 0
+        # features: deviation from the training mean (z), as a bar around 0 plus an
+        # arrow: up = above the mean, down = below
         self.text(14, 112, "Key speech markers", self.GREY)
+        self.arrow(214, 113, True, self.ACCENT)
+        self.arrow(226, 114, False, self.AMBER)
+        self.text(236, 112, "vs mean", self.DIM)
         self.d.fill_rectangle(14, 122, 292, 1, self.LINE)
         y = 130
-        mid = 236
+        mid = 234
         for f in res.get("top_features", [])[:3]:
             z = f.get("z_score") or 0
+            bc = self.ACCENT if z > 0 else self.AMBER
             self.text(14, y + 3, self._pretty(f.get("name")), self.WHITE)
             self.d.fill_rectangle(mid, y, 1, 14, self.DIM)
-            w = int(min(abs(z), 4.0) / 4.0 * 40)
+            w = int(min(abs(z), 4.0) / 4.0 * 30)
             if w:
-                bc = self.ACCENT if z > 0 else self.AMBER
                 self.d.fill_rectangle(mid + 2 if z > 0 else mid - 1 - w, y + 3, w, 8, bc)
-            self.text(282, y + 3, "{:+.1f}".format(z), self.GREY)
+            if z:
+                self.arrow(275, y + 4, z > 0, bc)
+            self.text(284, y + 3, "{:+.1f}".format(z), self.GREY)
             y += 22
         self.d.fill_rectangle(0, 212, self.W, 1, self.LINE)
         self.text(10, 222, "Screening aid, not a diagnosis", self.DIM)
