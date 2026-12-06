@@ -24,6 +24,10 @@ def connect(timeout=config.WIFI_TIMEOUT_S):
     wlan.active(True)
     if wlan.isconnected():
         return wlan.ifconfig()[0]
+    try:
+        wlan.disconnect()             # clear a half-finished attempt ("Wifi Internal State Error")
+    except (OSError, AttributeError):
+        pass
     wlan.connect(config.WIFI_SSID, config.WIFI_PASSWORD)
     t0 = time.time()
     while not wlan.isconnected():
