@@ -140,3 +140,12 @@ def test_streaming_and_ram_paths_write_identical_files(stack):
     da, db = open(a, "rb").read(), open(b, "rb").read()
     assert len(da) == len(db) == 2 * 16000 * 2 + 44
     assert da == db                     # byte-identical audio from both paths
+
+
+def test_second_session_reuses_the_ram_buffer(stack):
+    a, b = str(stack.tmp / "one.wav"), str(stack.tmp / "two.wav")
+    stack.audio.record(a, 2, stack.Pin(38, value=1), to_ram=True)
+    buf = stack.audio._RAM
+    stack.audio.record(b, 2, stack.Pin(38, value=1), to_ram=True)
+    assert stack.audio._RAM is buf                    # no second 1.8 MB allocation
+    assert open(a, "rb").read() == open(b, "rb").read()

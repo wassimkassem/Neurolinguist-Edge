@@ -84,6 +84,8 @@ def main():
     spi = storage.make_bus()
     scr = make_screen(spi)                         # display first, so it can report problems
     store = storage.mount(spi)                     # microSD, or internal flash fallback
+    if store == "flash":
+        audio.reserve(config.RECORD_SECONDS)       # one RAM buffer for every session
     if storage.queued():
         flush_queue(scr)
     while True:

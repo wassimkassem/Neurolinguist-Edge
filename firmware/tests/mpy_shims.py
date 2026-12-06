@@ -19,6 +19,8 @@ _clock = [0]
 time.ticks_ms = lambda: _clock[0]
 time.ticks_diff = lambda a, b: a - b
 time.ticks_add = lambda a, b: a + b
+import gc as _gc
+_gc.mem_free = lambda: 4 * 1024 * 1024   # MicroPython-only call; plenty of PSRAM
 time.sleep_ms = lambda ms: time.sleep(ms / 1000)
 
 

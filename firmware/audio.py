@@ -84,12 +84,28 @@ def make_mic():
     raise OSError("I2S init failed")
 
 
+_RAM = None                       # one recording buffer, allocated once and reused
+
+
 def ram_seconds():
-    """Longest recording that fits in free RAM (PSRAM on the Feather V2), with margin."""
+    """Longest recording that fits in RAM (PSRAM on the Feather V2), with margin.
+    Once the buffer is reserved, that buffer's length is the answer."""
+    per_s = config.SAMPLE_RATE * config.BITS // 8
+    if _RAM is not None:
+        return len(_RAM) // per_s
     import gc
     gc.collect()
-    per_s = config.SAMPLE_RATE * config.BITS // 8
     return max(0, (gc.mem_free() - 200 * 1024) // per_s)
+
+
+def reserve(seconds):
+    """Allocate the recording buffer once, early (at boot). A fresh 1.8 MB allocation per
+    session fails after the first upload fragments the heap."""
+    global _RAM
+    if _RAM is None:
+        per_s = config.SAMPLE_RATE * config.BITS // 8
+        _RAM = bytearray(min(seconds, ram_seconds()) * per_s)
+    return len(_RAM)
 
 
 def record(path, seconds, button, on_tick=None, to_ram=None, on_save=None):
@@ -110,7 +126,9 @@ def record(path, seconds, button, on_tick=None, to_ram=None, on_save=None):
     limit = config.SAMPLE_RATE * (bits // 8) * seconds
     ram = None
     if to_ram:
-        ram = bytearray(limit)            # allocate before the clocks start
+        reserve(seconds)
+        limit = min(limit, len(_RAM))
+        ram = _RAM
         ram_mv = memoryview(ram)
     mic = make_mic()
     total = 0
