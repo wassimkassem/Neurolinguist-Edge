@@ -111,10 +111,14 @@ class TftScreen:
         self.text(8, 220, "Describe what you see. Start in {}".format(n))
 
     def recording(self, elapsed, total, peak):
-        self.d.fill_rectangle(0, 208, self.W, 32, self.BLACK)
-        self.d.fill_circle(14, 224, 6, self.RED)
-        self.text(28, 214, "REC {:02d}/{:02d} s".format(elapsed, total))
-        self.text(28, 228, "press to stop", self.GREY)
+        # Called during capture: keep it cheap. Static parts are drawn once; each tick
+        # only overwrites the counter (opaque background) and the level bar.
+        if self._label != "rec":
+            self.d.fill_rectangle(0, 208, self.W, 32, self.BLACK)
+            self.d.fill_circle(14, 224, 6, self.RED)
+            self.text(28, 228, "press to stop", self.GREY)
+            self._label = "rec"
+        self.text(28, 214, "REC {:02d}/{:02d} s".format(elapsed, total))   # 8x8 text is drawn opaque
         level = peak / 32767
         color = self.RED if level > 0.95 else self.GREEN if level > 0.05 else self.AMBER
         self.bar(160, 216, 150, 14, level, color)

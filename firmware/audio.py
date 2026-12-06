@@ -70,11 +70,18 @@ def wav_header(data_bytes, rate=config.SAMPLE_RATE, bits=config.BITS, channels=1
 def make_mic():
     # SEL tied to GND = left channel. If a recording comes back silent at bring-up
     # step 5, move SEL to 3V (right channel) before touching the code.
-    return I2S(0,
-               sck=Pin(config.PIN_MIC_BCLK), ws=Pin(config.PIN_MIC_WS),
-               sd=Pin(config.PIN_MIC_DOUT),
-               mode=I2S.RX, bits=32, format=I2S.MONO,
-               rate=config.SAMPLE_RATE, ibuf=40000)   # ~0.6 s of slack for SD stalls
+    # Bigger DMA buffer = more slack while the screen redraws. Falls back if internal
+    # DMA memory is short.
+    for ibuf in (80000, 40000):
+        try:
+            return I2S(0,
+                       sck=Pin(config.PIN_MIC_BCLK), ws=Pin(config.PIN_MIC_WS),
+                       sd=Pin(config.PIN_MIC_DOUT),
+                       mode=I2S.RX, bits=32, format=I2S.MONO,
+                       rate=config.SAMPLE_RATE, ibuf=ibuf)
+        except (OSError, MemoryError, ValueError):
+            pass
+    raise OSError("I2S init failed")
 
 
 def ram_seconds():
@@ -91,7 +98,7 @@ def record(path, seconds, button, on_tick=None, to_ram=None, on_save=None):
     to_ram=True captures into RAM and writes the file after the button press. Internal
     flash writes at ~64 KB/s and stalls the I2S reads, so streaming to flash skips audio
     (measured: 6.9 s kept per 8.1 s spoken). Default: RAM unless recording to microSD.
-    on_tick(elapsed_s, peak_0_to_32767) is called about every 0.5 s for the level bar.
+    on_tick(elapsed_s, peak_0_to_32767) is called about every 1 s for the counter and level bar.
     Returns the number of audio data bytes written.
     """
     bits = config.BITS
@@ -153,7 +160,7 @@ def record(path, seconds, button, on_tick=None, to_ram=None, on_save=None):
             if p > peak:
                 peak = p
             now = time.ticks_ms()
-            if on_tick and time.ticks_diff(now, last_tick) >= 500:
+            if on_tick and time.ticks_diff(now, last_tick) >= 1000:
                 on_tick(time.ticks_diff(now, t0) // 1000, peak)
                 peak = 0
                 last_tick = now
