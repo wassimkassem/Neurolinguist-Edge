@@ -8,3 +8,4 @@ __pycache__/
 *.mp3
 !tools/samples/*.wav
 pitt/
+previews/
