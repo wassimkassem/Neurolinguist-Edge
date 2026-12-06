@@ -19,7 +19,9 @@ def probe(rate):
     m.readinto(buf)
     m.deinit()
     w = struct.unpack("<2048i", buf)
-    for name, ch in (("slot A", w[0::2]), ("slot B", w[1::2])):
+    a = [w[i] for i in range(0, len(w), 2)]
+    b = [w[i] for i in range(1, len(w), 2)]
+    for name, ch in (("slot A", a), ("slot B", b)):
         s = [x >> 14 for x in ch]   # 18-bit samples
         print("{:>5} Hz {}: distinct {:4d}  min {:7d}  max {:7d}  first {}".format(
             rate, name, len(set(ch)), min(s), max(s),
