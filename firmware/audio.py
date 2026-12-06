@@ -92,6 +92,18 @@ def record(path, seconds, button, on_tick=None, to_ram=None):
     total = 0
     peak = 0
     f = None
+    # Latch the stop press in an interrupt: a quick tap can fall between two polls while
+    # the loop is busy reading I2S or drawing the level bar.
+    stop = [False]
+    armed = [time.ticks_add(time.ticks_ms(), 1000)]
+
+    def _on_press(_):
+        if time.ticks_diff(time.ticks_ms(), armed[0]) > 0:
+            stop[0] = True
+    try:
+        button.irq(trigger=Pin.IRQ_FALLING, handler=_on_press)
+    except (AttributeError, TypeError):
+        pass                                  # test shim without irq
     try:
         if not to_ram:
             f = open(path, "wb")
@@ -102,7 +114,7 @@ def record(path, seconds, button, on_tick=None, to_ram=None):
         t0 = time.ticks_ms()
         last_tick = t0
         while total < limit:
-            if button.value() == 0 and time.ticks_diff(time.ticks_ms(), t0) > 1000:
+            if stop[0] or (button.value() == 0 and time.ticks_diff(time.ticks_ms(), t0) > 1000):
                 break
             n = mic.readinto(raw)
             if bits == 16:
@@ -128,6 +140,10 @@ def record(path, seconds, button, on_tick=None, to_ram=None):
                 last_tick = now
     finally:
         mic.deinit()
+        try:
+            button.irq(handler=None)
+        except (AttributeError, TypeError):
+            pass
     if to_ram:
         with open(path, "wb") as f:
             f.write(wav_header(total))

@@ -18,6 +18,7 @@ import types
 _clock = [0]
 time.ticks_ms = lambda: _clock[0]
 time.ticks_diff = lambda a, b: a - b
+time.ticks_add = lambda a, b: a + b
 time.sleep_ms = lambda ms: time.sleep(ms / 1000)
 
 
