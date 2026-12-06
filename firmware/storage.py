@@ -74,6 +74,9 @@ def max_record_seconds():
     """Longest recording that fits, capped at config.RECORD_SECONDS."""
     per_s = config.SAMPLE_RATE * config.BITS // 8
     fit = int((free_bytes() - 64 * 1024) * 0.9) // per_s
+    if ROOT != config.SD_MOUNT:              # flash: the recording is buffered in RAM first
+        import audio
+        fit = min(fit, audio.ram_seconds())
     return max(0, min(config.RECORD_SECONDS, fit))
 
 

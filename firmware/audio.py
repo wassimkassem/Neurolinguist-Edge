@@ -1,5 +1,5 @@
 # I2S capture from the SPH0645 straight to a WAV file on the microSD.
-# Never holds the recording in RAM: 4 KB in, 2 KB (16-bit) or 4 KB (32-bit) out.
+# microSD: streams 4 KB in, 2 KB out. Internal flash: buffers in RAM, writes after.
 
 import struct
 import time
@@ -60,52 +60,82 @@ def make_mic():
                rate=config.SAMPLE_RATE, ibuf=40000)   # ~0.6 s of slack for SD stalls
 
 
-def record(path, seconds, button, on_tick=None):
+def ram_seconds():
+    """Longest recording that fits in free RAM (PSRAM on the Feather V2), with margin."""
+    import gc
+    gc.collect()
+    per_s = config.SAMPLE_RATE * config.BITS // 8
+    return max(0, (gc.mem_free() - 200 * 1024) // per_s)
+
+
+def record(path, seconds, button, on_tick=None, to_ram=None):
     """Record to path until `seconds` pass or the button is pressed.
 
+    to_ram=True captures into RAM and writes the file after the button press. Internal
+    flash writes at ~64 KB/s and stalls the I2S reads, so streaming to flash skips audio
+    (measured: 6.9 s kept per 8.1 s spoken). Default: RAM unless recording to microSD.
     on_tick(elapsed_s, peak_0_to_32767) is called about every 0.5 s for the level bar.
     Returns the number of audio data bytes written.
     """
     bits = config.BITS
+    if to_ram is None:
+        to_ram = not path.startswith(config.SD_MOUNT)
     raw = bytearray(_READ)
     pcm = bytearray(_READ // 2)
     raw_mv, pcm_mv = memoryview(raw), memoryview(pcm)
     limit = config.SAMPLE_RATE * (bits // 8) * seconds
+    ram = None
+    if to_ram:
+        ram = bytearray(limit)            # allocate before the clocks start
+        ram_mv = memoryview(ram)
     mic = make_mic()
     total = 0
     peak = 0
-    t0 = time.ticks_ms()
-    last_tick = t0
+    f = None
     try:
-        with open(path, "wb") as f:
+        if not to_ram:
+            f = open(path, "wb")
             f.write(wav_header(0))            # placeholder; patched below
-            # Discard the first 0.25 s: the SPH0645 needs a moment after clocks start.
-            for _ in range(4):
-                mic.readinto(raw)
-            while total < limit:
-                if button.value() == 0 and time.ticks_diff(time.ticks_ms(), t0) > 1000:
-                    break
-                n = mic.readinto(raw)
-                if bits == 16:
-                    _to16(raw, pcm, n // 4)
-                    take = min(n // 2, limit - total)      # stop exactly at the limit
-                    f.write(pcm_mv[:take])
-                    total += take
-                    p = _peak16(pcm, take // 2)
-                else:
-                    take = min(n, limit - total)
-                    f.write(raw_mv[:take])
-                    total += take
-                    p = _peak32(raw, take // 4)
-                if p > peak:
-                    peak = p
-                now = time.ticks_ms()
-                if on_tick and time.ticks_diff(now, last_tick) >= 500:
-                    on_tick(time.ticks_diff(now, t0) // 1000, peak)
-                    peak = 0
-                    last_tick = now
-            f.seek(0)
-            f.write(wav_header(total))        # real sizes
+        # Discard the first 0.25 s: the SPH0645 needs a moment after clocks start.
+        for _ in range(4):
+            mic.readinto(raw)
+        t0 = time.ticks_ms()
+        last_tick = t0
+        while total < limit:
+            if button.value() == 0 and time.ticks_diff(time.ticks_ms(), t0) > 1000:
+                break
+            n = mic.readinto(raw)
+            if bits == 16:
+                _to16(raw, pcm, n // 4)
+                take = min(n // 2, limit - total)      # stop exactly at the limit
+                chunk = pcm_mv[:take]
+                p = _peak16(pcm, take // 2)
+            else:
+                take = min(n, limit - total)
+                chunk = raw_mv[:take]
+                p = _peak32(raw, take // 4)
+            if to_ram:
+                ram_mv[total:total + take] = chunk
+            else:
+                f.write(chunk)
+            total += take
+            if p > peak:
+                peak = p
+            now = time.ticks_ms()
+            if on_tick and time.ticks_diff(now, last_tick) >= 500:
+                on_tick(time.ticks_diff(now, t0) // 1000, peak)
+                peak = 0
+                last_tick = now
     finally:
         mic.deinit()
+    if to_ram:
+        with open(path, "wb") as f:
+            f.write(wav_header(total))
+            for i in range(0, total, 32768):
+                f.write(ram_mv[i:min(i + 32768, total)])
+        ram = ram_mv = None
+    else:
+        f.seek(0)
+        f.write(wav_header(total))        # real sizes
+        f.close()
     return total

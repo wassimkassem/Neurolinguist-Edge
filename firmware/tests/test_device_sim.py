@@ -131,3 +131,12 @@ def test_server_error_is_reported(stack, monkeypatch):
     sid = stack.net.upload(path, os.path.getsize(path))
     with pytest.raises(stack.net.NetError, match="asr"):
         stack.net.wait_result(sid)
+
+
+def test_streaming_and_ram_paths_write_identical_files(stack):
+    a, b = str(stack.tmp / "ram.wav"), str(stack.tmp / "stream.wav")
+    stack.audio.record(a, 2, stack.Pin(38, value=1), to_ram=True)
+    stack.audio.record(b, 2, stack.Pin(38, value=1), to_ram=False)
+    da, db = open(a, "rb").read(), open(b, "rb").read()
+    assert len(da) == len(db) == 2 * 16000 * 2 + 44
+    assert da[:44] == db[:44]
