@@ -36,6 +36,10 @@ if ($Ssid -and $BridgeUrl -and $DeviceKey) {
     Write-Error "First run needs -Ssid, -Password, -BridgeUrl and -DeviceKey (setup.sh prints them)."
 }
 
+# Run mpremote through python.exe: Windows Smart App Control can block the unsigned
+# mpremote.exe launcher that pip installs. A function beats an .exe in name lookup.
+function mpremote { & python -m mpremote @args }
+
 $ErrorActionPreference = "Continue"
 foreach ($d in @("lib", "fonts")) { mpremote connect $Port fs mkdir ":$d" 2>$null | Out-Null }
 
