@@ -114,7 +114,7 @@ def record(path, seconds, button, on_tick=None, to_ram=None, on_save=None):
     to_ram=True captures into RAM and writes the file after the button press. Internal
     flash writes at ~64 KB/s and stalls the I2S reads, so streaming to flash skips audio
     (measured: 6.9 s kept per 8.1 s spoken). Default: RAM unless recording to microSD.
-    on_tick(elapsed_s, peak_0_to_32767) is called about every 1 s for the counter and level bar.
+    on_tick(elapsed_s, peak_0_to_32767) is called every config.TICK_MS for the live display.
     Returns the number of audio data bytes written.
     """
     bits = config.BITS
@@ -178,7 +178,7 @@ def record(path, seconds, button, on_tick=None, to_ram=None, on_save=None):
             if p > peak:
                 peak = p
             now = time.ticks_ms()
-            if on_tick and time.ticks_diff(now, last_tick) >= 1000:
+            if on_tick and time.ticks_diff(now, last_tick) >= config.TICK_MS:
                 on_tick(time.ticks_diff(now, t0) // 1000, peak)
                 peak = 0
                 last_tick = now

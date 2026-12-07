@@ -83,6 +83,10 @@ def transcribe(wav_path, prompt=FILLER_PROMPT):
     return words
 
 
+def _r(v, nd):
+    return None if v is None else round(float(v), nd)
+
+
 def classify(text, mp3_path, task_type="cookie", timeout=120, tries=4):
     """POST to the classifier. Retries while its container is still starting up."""
     for attempt in range(tries):
@@ -149,6 +153,13 @@ def run_session(folder, task_type="cookie", media_name=None, words=None):
         "top_features": [
             {"name": t.get("name"), "z_score": t.get("z_score")}
             for t in pred.get("top_features", [])[:3]
+        ],
+        # Every measured marker, for the device's detail pages (additive field).
+        "features": [
+            {"name": t.get("name"), "z": _r(t.get("z_score"), 2),
+             "pct": _r(t.get("percentile"), 1), "value": _r(t.get("value"), 4),
+             "mean": _r(t.get("mean"), 4)}
+            for t in (pred.get("all_features_norm") or pred.get("top_features") or [])
         ],
         "word_count": len(text.split()),
         "chat_counts": counts,

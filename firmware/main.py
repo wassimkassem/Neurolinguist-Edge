@@ -26,11 +26,25 @@ def vbat():
 
 
 def wait_press():
+    """Block until SW38 is pressed and released. Returns how long it was held (ms)."""
     while button.value() == 1:
         time.sleep_ms(20)
+    t0 = time.ticks_ms()
     time.sleep_ms(30)                              # debounce
     while button.value() == 0:
         time.sleep_ms(20)
+    return time.ticks_diff(time.ticks_ms(), t0)
+
+
+def browse(scr, res):
+    """After the result: tap SW38 for the next marker page, hold it to finish."""
+    feats = res.get("features") or []
+    i = 0
+    while True:
+        if wait_press() >= 700 or i >= len(feats):
+            return
+        scr.marker(res, i, len(feats))
+        i += 1
 
 
 def send_and_show(scr, path):
@@ -43,6 +57,10 @@ def send_and_show(scr, path):
     scr.clear()
     res = net.wait_result(sid, on_wait=scr.waiting)
     scr.result(res)
+    if hasattr(scr, "marker"):
+        browse(scr, res)
+    else:
+        wait_press()
 
 
 def session(scr):
@@ -79,7 +97,6 @@ def flush_queue(scr):
             scr.error("Queued upload: {}".format(e))
             wait_press()
             return
-        wait_press()
 
 
 def main():
@@ -94,10 +111,10 @@ def main():
         scr.idle(vbat(), len(storage.queued()), store, storage.max_record_seconds())
         wait_press()
         try:
-            session(scr)
+            session(scr)                           # ends after the result pages
         except Exception as e:
             scr.error(str(e))
-        wait_press()
+            wait_press()
         gc.collect()
 
 

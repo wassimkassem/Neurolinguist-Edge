@@ -53,6 +53,52 @@ DIRECTION = {
     "syntactic_complexity_task_z": -1, "semantic_coherence_task_z": 1, "word_count": -1,
 }
 
+# Plain-language names, units and one-line definitions for the detail pages
+# (definitions follow classifier/app/app.py).
+NAMES = {
+    "information_unit_coverage": "Info-unit coverage",
+    "information_unit_coverage_task_z": "Info-unit coverage (task)",
+    "syntactic_complexity_task_z": "Syntactic complexity (task)",
+    "semantic_coherence_task_z": "Semantic coherence (task)",
+    "story_recall_similarity_task_z": "Story recall (task)",
+    "repetition_rate_bio": "Immediate repeats",
+    "pronoun_noun_ratio": "Pronoun / noun ratio",
+    "content_function_ratio": "Content / function ratio",
+    "word_frequency_index": "Common-word share",
+}
+UNITS = {"pitch_range": " Hz", "pitch_variability": " Hz", "intensity_range": " dB",
+         "mean_pause_duration": " s"}
+ABOUT = {
+    "syntactic_complexity": "Mean parse-tree depth per sentence. Deeper means richer grammar.",
+    "pronoun_noun_ratio": "Pronouns per noun. High values mean vague reference (it, that).",
+    "repetition_rate": "Content words repeated within a three-word window.",
+    "word_frequency_index": "Share of very common words. Higher means simpler vocabulary.",
+    "content_function_ratio": "Content words (nouns, verbs, adjectives) per function word.",
+    "mean_pause_duration": "Average silent gap longer than 0.1 s.",
+    "speech_time_ratio": "Fraction of the recording spent speaking rather than pausing.",
+    "pitch_range": "Span between the highest and lowest voice pitch.",
+    "pitch_variability": "Standard deviation of voice pitch: how much intonation moves.",
+    "intensity_range": "Loudness span across the recording.",
+    "jitter": "Cycle-to-cycle instability of voice pitch.",
+    "shimmer": "Cycle-to-cycle instability of voice loudness.",
+    "semantic_coherence": "Meaning similarity between consecutive sentences.",
+    "information_unit_coverage": "Share of the picture's key elements mentioned: boy, stool, jar, sink.",
+    "story_recall_similarity": "Similarity to the source story. Used on recall tasks only.",
+    "global_semantic_drift": "How far sentences wander from the overall topic.",
+    "filler_rate": "Filled pauses (uh, um) per word.",
+    "unfilled_pause_rate": "Marked silent pauses per word.",
+    "repetition_rate_bio": "Immediate word repeats (the the) per word.",
+    "revision_rate": "Self-corrections (well, no, wait) per word.",
+    "fragment_rate": "Unfinished words per word.",
+    "utterance_rate": "Sentences per word. Higher means shorter utterances.",
+    "words_per_utterance": "Average words per sentence.",
+    "word_count": "Content words spoken.",
+    "information_unit_coverage_task_z": "Info-unit coverage relative to other picture descriptions.",
+    "syntactic_complexity_task_z": "Syntactic complexity relative to other picture descriptions.",
+    "semantic_coherence_task_z": "Semantic coherence relative to other picture descriptions.",
+    "story_recall_similarity_task_z": "Story recall relative to other recall tasks.",
+}
+
 
 class TftScreen:
     """320x240 ILI9341. Instrument-style UI: near-black ground, hairline rules,
@@ -78,6 +124,8 @@ class TftScreen:
         self.POS = c(86, 184, 142)           # Control
         self.NEG = c(226, 166, 92)           # Dementia
         self.RED = c(229, 83, 75)
+        self.c_pop = c(28, 33, 42)           # bell curve: population area
+        self.c_shade = c(52, 64, 86)         # bell curve: area below the sample (percentile)
         self.WHITE, self.GREEN, self.GREY = self.T1, self.POS, self.T2   # bring-up names
         self.d = Display(spi, cs=Pin(config.PIN_TFT_CS), dc=Pin(config.PIN_TFT_DC),
                          rst=_NoPin(), width=self.W, height=self.H,
@@ -170,6 +218,10 @@ class TftScreen:
         return out
 
     @staticmethod
+    def _px(color):
+        return bytes(((color >> 8) & 0xFF, color & 0xFF))
+
+    @staticmethod
     def _pretty(name):
         name = (name or "").replace("_", " ").strip()
         return name[:1].upper() + name[1:]
@@ -179,15 +231,28 @@ class TftScreen:
         M = self.M
         self.clear()
         self.header("Ready", self.POS)
-        self.put(self.f_title, M, 62, "Speech screening")
-        self.put(self.f_body, M, 98, "Picture description task", self.T2)
-        self.put(self.f_body, M, 118, "Speak for up to {} seconds".format(max_s), self.T3)
-        self.hair(196)
-        self.put(self.f_strong, M, 210, "Press SW38 to begin")
-        right = "{} queued".format(queued) if queued else ("microSD" if store == "sd" else "RAM capture")
-        self.label(self.W - M, 214, right, self.NEG if queued else self.T3, align="r")
-        if not queued and 2.5 < vbat < config.LOW_BATTERY_V:     # real battery only
-            self.label(self.W - M, 180, "Battery low", self.RED, align="r")
+        self.put(self.f_title, M, 48, "Speech screening")
+        self.put(self.f_body, M, 82, "Cognitive screening from speech", self.T2,
+                 max_w=self.W - 2 * M)
+        rows = (("Task", "Cookie Theft picture"),
+                ("Duration", "Up to {} seconds".format(max_s)),
+                ("Analysis", "ASR, CHAT, 32 markers"))
+        y = 110
+        for k, v in rows:
+            self.hair(y)
+            self.label(M, y + 9, k)
+            self.put(self.f_body, 96, y + 6, v, self.T1, max_w=self.W - M - 96)
+            y += 26
+        self.hair(y)
+        self.d.fill_rectangle(M, 204, 2, 18, self.ACCENT)
+        self.put(self.f_strong, M + 10, 204, "Press SW38 to begin")
+        if queued:
+            self.label(self.W - M, 209, "{} queued".format(queued), self.NEG, align="r")
+        elif 2.5 < vbat < config.LOW_BATTERY_V:            # real battery only
+            self.label(self.W - M, 209, "Battery low", self.RED, align="r")
+        else:
+            self.label(self.W - M, 209, "microSD" if store == "sd" else "RAM capture",
+                       align="r")
 
     def stimulus(self, path):
         M = self.M
@@ -218,25 +283,66 @@ class TftScreen:
         self.put(self.f_title, self.W - M, 200, str(n), self.T1, align="r")
 
     def recording(self, elapsed, total, peak):
-        # Inside the capture loop at 1 Hz: timer text + two thin bars only.
+        """Called before capture (static layout) and then every config.TICK_MS from the
+        capture loop. Per tick: one sweep column of the live waveform (3 small rects);
+        once a second also the timer and the progress line."""
         M = self.M
         if self._label != "rec":
-            self.d.fill_rectangle(0, 188, self.W, 52, self.BG)
-            self.hair(188, 0, self.W)
-            self.dot(M + 3, 204, self.RED)
-            self.label(M + 12, 198, "Recording", self.RED)
-            self.label(self.W - M, 198, "SW38 to stop", self.T3, align="r")
-            self.label(176, 218, "Level", self.T3)
-            self.put(self.f_body, 58, 214, "/ {:d}:{:02d}".format(total // 60, total % 60), self.T3)
-            if not self._image:
-                self.d.fill_rectangle(0, 0, self.W, 36, self.BG)
+            if self._image:                                # compact strip over the picture
+                self.d.fill_rectangle(0, 188, self.W, 52, self.BG)
+                self.hair(188, 0, self.W)
+                self.dot(M + 3, 204, self.RED)
+                self.label(M + 12, 198, "Recording", self.RED)
+                self._tpos = (M, 214, self.f_strong, 60)
+                self._sweep = (150, 198, self.W - M - 150, 34)
+            else:
+                self.clear()
                 self.header("Recording", self.RED)
+                self.label(M, 50, "Elapsed")
+                self.label(self.W - M, 50, "Limit {:d}:{:02d}".format(total // 60, total % 60),
+                           align="r")
+                self._tpos = (M, 60, self.f_num, 130)
+                self.label(M, 124, "Live microphone")
+                self._sweep = (M, 140, self.W - 2 * M, 48)
+                self.hair(196)
+                self.put(self.f_body, M, 204, "Describe everything you see.", self.T2)
+                self.label(self.W - M, 208, "SW38 to stop", self.T3, align="r")
+            x, y, w, h = self._sweep
+            self.d.fill_rectangle(x, y, w, h, self.BG)
+            self.d.fill_rectangle(x, y + h // 2, w, 1, self.HAIR)
+            self._col = 0
+            self._sec = -1
             self._label = "rec"
-        self.put(self.f_strong, M, 214, "{:d}:{:02d}".format(elapsed // 60, elapsed % 60),
-                 max_w=50)
-        self.line_bar(218, 223, self.W - M - 218, peak / 32767, self.T1, h=3)
-        self.line_bar(0, 238, self.W, elapsed / max(total, 1), self.ACCENT, h=2,
-                      track=self.BG)
+        if elapsed != self._sec:                           # 1 Hz: timer + progress
+            self._sec = elapsed
+            tx, ty, tf, tw = self._tpos
+            used = self.put(tf, tx, ty, "{:d}:{:02d}".format(elapsed // 60, elapsed % 60))
+            if used < tw:                                  # text is opaque; clear the rest
+                self.d.fill_rectangle(tx + used, ty, tw - used, tf.height, self.BG)
+            self.line_bar(0, 238, self.W, elapsed / max(total, 1), self.ACCENT, h=2,
+                          track=self.BG)
+        if peak or self._sec >= 0:                         # sweep column (4 Hz)
+            x, y, w, h = self._sweep
+            n = w // 4
+            c = self._col % n
+            cx = x + c * 4
+            mid = y + h // 2
+            # perceptual (dB) scale: -48 dBFS floor -> 0, 0 dBFS -> full half-height
+            lvl = 0
+            if peak > 0:
+                import math
+                lvl = (8.685889638 * math.log(peak / 32767) + 48) / 48   # 20*log10
+                lvl = 0 if lvl < 0 else 1 if lvl > 1 else lvl
+            half = int(lvl * (h // 2 - 2))
+            self.d.fill_rectangle(cx, y, 3, h, self.BG)
+            self.d.fill_rectangle(cx, mid, 3, 1, self.HAIR)
+            if half:
+                self.d.fill_rectangle(cx, mid - half, 3, 2 * half + 1,
+                                      self.RED if lvl > 0.97 else self.T1)
+            nx = x + ((c + 1) % n) * 4                     # sweep head
+            self.d.fill_rectangle(nx, y, 3, h, self.BG)
+            self.d.fill_rectangle(nx, y + 2, 1, h - 4, self.ACCENT)
+            self._col += 1
 
     _DETAIL = {
         "Saving": "Writing the recording to storage",
@@ -315,8 +421,92 @@ class TftScreen:
             self.put(self.f_strong, self.W - M, y, "{:+.1f}".format(z), self.T1, align="r")
             y += 20
         self.hair(212)
-        self.label(M, 222, "Screening aid, not a diagnosis")
-        self.label(self.W - M, 222, "SW38", self.T2, align="r")
+        self.label(M, 222, "Screening aid only")
+        self.label(self.W - M, 222, "SW38 details", self.T2, align="r")
+
+    # -------------------------------------------------- marker detail pages
+    @staticmethod
+    def _ordinal(p):
+        if p is None:
+            return "n/a"
+        if p >= 99.5:
+            return ">99th"
+        if p < 0.5:
+            return "<1st"
+        n = int(p + 0.5)
+        suf = "th" if 10 <= n % 100 <= 20 else {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+        return "{}{}".format(n, suf)
+
+    @staticmethod
+    def _fmt(v, unit=""):
+        if v is None:
+            return "n/a"
+        a = abs(v)
+        s = ("{:.0f}" if a >= 100 else "{:.1f}" if a >= 10 else "{:.2f}" if a >= 1
+             else "{:.3f}").format(v)
+        return s + unit
+
+    def bell(self, x0, y0, w, h, z, col):
+        """Standard normal curve over +/-4 SD; area left of z (the percentile) shaded,
+        built row by row into one block."""
+        import math
+        c = w // 2
+        sd = w / 8
+        zc = -4 if z < -4 else 4 if z > 4 else z
+        xz = int(c + zc * sd)
+        bg, pop, shade, edge = (self._px(self.BG), self._px(self.c_pop),
+                                self._px(self.c_shade), self._px(self.T3))
+        rows = []
+        for r in range(h):
+            t = (h - r) / h                                # height fraction of this row
+            hw = int(math.sqrt(-2 * math.log(t)) * sd) if t < 1 else 0
+            xl, xr = max(0, c - hw), min(w - 1, c + hw)
+            if r == 0:
+                xl, xr = c, c
+            a = max(xl, min(xz, xr + 1))                   # shade [xl, a), plain [a, xr]
+            row = (bg * xl + edge + shade * max(0, a - xl - 1) +
+                   pop * max(0, xr - max(a, xl + 1)) + edge + bg * (w - xr - 1))
+            rows.append(row[:2 * w])
+        self.d.block(x0, y0, x0 + w - 1, y0 + h - 1, b"".join(rows))
+        self.d.fill_rectangle(x0, y0 + h, w, 1, self.HAIR)            # baseline
+        for k in (-3, -2, -1, 0, 1, 2, 3):                             # SD ticks
+            tx = x0 + int(c + k * sd)
+            self.d.fill_rectangle(tx, y0 + h + 1, 1, 3, self.T3)
+            lab = "mean" if k == 0 else "{:+d}".format(k)
+            self.label(tx, y0 + h + 6, lab, self.T3, align="c")
+        mx = x0 + xz
+        ch = int(h * math.exp(-zc * zc / 2))
+        self.d.fill_rectangle(mx, y0 + h - ch, 2, ch, col)
+        self.d.fill_circle(mx, y0 + h - ch, 3, col)
+
+    def marker(self, res, i, n):
+        M = self.M
+        f = res["features"][i]
+        name = f.get("name") or ""
+        z = f.get("z") or 0
+        pct = f.get("pct")
+        lean = DIRECTION.get(name, 0) * (1 if z > 0 else -1 if z < 0 else 0)
+        col = self.NEG if lean > 0 else self.POS if lean < 0 else self.T2
+        self.clear()
+        self.header("Marker {} of {}".format(i + 1, n), self.T2)
+        self.put(self.f_title, M, 44, NAMES.get(name, self._pretty(name)),
+                 max_w=self.W - 2 * M)
+        y = 76
+        for line in self.wrap(self.f_body, ABOUT.get(name, ""), self.W - 2 * M)[:2]:
+            self.put(self.f_body, M, y, line, self.T2)
+            y += 18
+        self.bell(M, 116, self.W - 2 * M, 44, z, col)
+        cols = (("z score", "{:+.1f}".format(z), self.T1),
+                ("Percentile", self._ordinal(pct), self.T1),
+                ("Value", self._fmt(f.get("value"), UNITS.get(name, "")), self.T1),
+                ("Leans", "AD" if lean > 0 else "Control" if lean < 0 else "Neither", col))
+        xs = (M, M + 64, M + 152, M + 232, self.W - M)       # unequal: fit the labels
+        for k, (lab, val, vc) in enumerate(cols):
+            self.label(xs[k], 182, lab)
+            self.put(self.f_strong, xs[k], 196, val, vc, max_w=xs[k + 1] - xs[k] - 4)
+        self.label(M, 224, "SW38 next   hold to exit", self.T3)
+        self.label(self.W - M, 224, "mean {}".format(self._fmt(f.get("mean"))), self.T3,
+                   align="r")
 
     def error(self, msg):
         M = self.M

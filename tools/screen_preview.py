@@ -164,31 +164,53 @@ def snap(name):
     return big
 
 
+import math  # noqa: E402
+import random  # noqa: E402
+
+config_mod = sys.modules["config"]
 shots = []
-scr.idle(4.14, 0, "flash", 57); shots.append(snap("1_idle"))
-scr.stimulus(None); scr.countdown(3); shots.append(snap("2_prompt"))
+scr.idle(4.14, 0, "flash", 57); shots.append(snap("01_idle"))
+scr.stimulus(None); scr.countdown(3); shots.append(snap("02_prompt"))
 scr._label = None
+scr.recording(0, 57, 0)                           # pre-draw before capture
 spi.writes = spi.bytes = 0
-scr.recording(0, 57, 0)                           # first call draws static parts
-first = (spi.writes, spi.bytes)
-spi.writes = spi.bytes = 0
-scr.recording(23, 57, 21000)
-tick = (spi.writes, spi.bytes)
-shots.append(snap("3_recording"))
-scr.progress("Saving", 0.4); shots.append(snap("4_saving"))
-scr.progress("Uploading", 0.7); shots.append(snap("5_uploading"))
-scr.waiting(12); shots.append(snap("6_analyzing"))
-scr.result({"prediction": "Dementia", "confidence": 88.0, "top_features": [
+random.seed(3)
+cost = []
+for k in range(1, 95):                            # ~23 s of speech at 4 Hz
+    syll = abs(math.sin(k * 0.9)) * (0.4 + 0.6 * random.random())
+    gap = (k % 17) in (0, 1, 2)                   # pauses
+    peak = 0 if gap else int(32767 * (10 ** ((-40 + 38 * syll) / 20)))
+    w0, b0 = spi.writes, spi.bytes
+    scr.recording(k // 4, 57, peak)
+    cost.append((spi.writes - w0, spi.bytes - b0))
+shots.append(snap("03_recording"))
+scr.progress("Saving", 0.4); shots.append(snap("04_saving"))
+scr.progress("Uploading", 0.7); shots.append(snap("05_uploading"))
+scr.waiting(12); shots.append(snap("06_analyzing"))
+res = {"prediction": "Dementia", "confidence": 88.0, "top_features": [
     {"name": "filler_rate", "z_score": 4.5}, {"name": "repetition_rate", "z_score": 4.5},
-    {"name": "pitch_range", "z_score": -4.2}]}); shots.append(snap("7_result_dementia"))
+    {"name": "pitch_range", "z_score": -4.2}],
+    "features": [
+    {"name": "filler_rate", "z": 4.5, "pct": 99.9, "value": 0.083, "mean": 0.021},
+    {"name": "pitch_range", "z": -4.2, "pct": 0.1, "value": 61.2, "mean": 150.3},
+    {"name": "information_unit_coverage", "z": -1.3, "pct": 9.7, "value": 0.31, "mean": 0.52},
+    {"name": "words_per_utterance", "z": 0.6, "pct": 72.6, "value": 11.4, "mean": 9.8}]}
+scr.result(res); shots.append(snap("07_result_dementia"))
 scr.result({"prediction": "Control", "confidence": 71.0, "top_features": [
     {"name": "syntactic_complexity", "z_score": 3.2}, {"name": "pitch_variability", "z_score": -2.3},
-    {"name": "words_per_utterance", "z_score": 2.1}]}); shots.append(snap("8_result_control"))
-scr.error("WiFi: could not join iPhone"); shots.append(snap("9_error"))
+    {"name": "words_per_utterance", "z_score": 2.1}]}); shots.append(snap("08_result_control"))
+for i in range(4):
+    scr.marker(res, i, 4); shots.append(snap("{:02d}_marker{}".format(9 + i, i + 1)))
+scr.error("WiFi: could not join iPhone"); shots.append(snap("13_error"))
 
-sheet = Image.new("RGB", (3 * 660 + 20, 3 * 500 + 20), (40, 40, 40))
+cols = 4
+rows = (len(shots) + cols - 1) // cols
+sheet = Image.new("RGB", (cols * 660 + 20, rows * 500 + 20), (40, 40, 40))
 for i, im in enumerate(shots):
-    sheet.paste(im, (20 + (i % 3) * 660, 20 + (i // 3) * 500))
+    sheet.paste(im, (20 + (i % cols) * 660, 20 + (i // cols) * 500))
 sheet.save(os.path.join(OUT, "all.png"))
-print("recording(): first call {} SPI writes / {} B, each tick {} writes / {} B".format(*first, *tick))
+sec = [c for k, c in enumerate(cost, 1) if k % 4 == 0]
+sub = [c for k, c in enumerate(cost, 1) if k % 4]
+print("recording tick: sweep-only {} writes / {} B; with timer {} writes / {} B".format(
+    max(w for w, b in sub), max(b for w, b in sub), max(w for w, b in sec), max(b for w, b in sec)))
 print("wrote", OUT)

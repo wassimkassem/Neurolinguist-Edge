@@ -22,6 +22,7 @@ CHUNK_RETRIES = 3
 RESUME_ROUNDS = 3            # full resume passes before giving up
 POLL_EVERY_S = 2
 POLL_TIMEOUT_S = 240        # generous: the first session after a restart loads models
+TICK_MS = 250                # live mic display update period during recording
 WIFI_TIMEOUT_S = 25          # phone hotspots can take ~10-20 s to hand out an address
 
 # Pins - Adafruit ESP32 Feather V2 + 2.4" TFT FeatherWing V2 (see the plan's pin map)
