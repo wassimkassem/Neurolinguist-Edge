@@ -54,7 +54,9 @@ def session(scr):
     for n in range(config.COUNTDOWN_S, 0, -1):
         scr.countdown(n)
         time.sleep(1)
-    # Record
+    # Record. Draw the recording panel before the mic starts, so the only redraws
+    # during capture are the cheap 1 Hz timer/meter updates.
+    scr.recording(0, seconds, 0)
     path = storage.new_recording_path()
     nbytes = audio.record(path, seconds, button,
                           on_tick=lambda s, p: scr.recording(s, seconds, p),
