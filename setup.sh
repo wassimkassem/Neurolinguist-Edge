@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # NeuroLinguist Edge - one-command server setup on the GCP VM (Ubuntu 22.04).
-#   git clone https://github.com/wassimkassem/neurolinguist-edge && cd neurolinguist-edge && bash setup.sh
+#   git clone https://github.com/wassimkassem/Neurolinguist-Edge && cd Neurolinguist-Edge && bash setup.sh
 # Safe to run again: keeps the existing device key and rebuilds what changed.
 set -euo pipefail
 cd "$(dirname "$0")"

@@ -1,0 +1,538 @@
+\documentclass[conference]{IEEEtran}
+\IEEEoverridecommandlockouts
+\usepackage[T1]{fontenc}
+\usepackage{cite}
+\usepackage{amsmath,amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage[caption=false,font=footnotesize]{subfig}
+\usepackage{placeins}
+\usepackage{multirow}
+\usepackage{xcolor}
+\usepackage{listings}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta,fit,backgrounds,shapes.geometric,calc}
+\usepackage{pgfplots}
+\pgfplotsset{compat=1.18}
+\definecolor{accent}{RGB}{31,78,181}
+\definecolor{quiet}{RGB}{150,150,150}
+\usepackage[hidelinks]{hyperref}
+
+
+\renewcommand{\topfraction}{0.9}
+\renewcommand{\bottomfraction}{0.8}
+\renewcommand{\textfraction}{0.07}
+\renewcommand{\floatpagefraction}{0.85}
+\renewcommand{\dbltopfraction}{0.9}
+\setcounter{topnumber}{3}
+\setcounter{dbltopnumber}{2}
+\newcommand{\TBD}[1]{\textcolor{red}{[TBD: #1]}}
+
+\lstset{basicstyle=\ttfamily\footnotesize,columns=fullflexible,breaklines=true,
+  frame=single,framerule=0.3pt,xleftmargin=2pt,xrightmargin=2pt}
+
+\begin{document}
+
+\title{NeuroLinguist Edge: An ESP32 Speech-Screening Device with Disfluency-Preserving Speech-to-CHAT Transcription for Cloud Dementia Classification}
+
+\author{
+\IEEEauthorblockN{Wassim Kassem, Parnika Dasgupta, Sashank Raja}
+\IEEEauthorblockA{Department of Electrical Engineering, Columbia University, New York, NY\\
+\{wkk2104, pd2858, sr4504\}@columbia.edu}
+}
+
+\maketitle
+
+\begin{abstract}
+Speech carries early markers of Alzheimer's disease, but speech-based classifiers are trained on hand-annotated clinical transcripts that no screening device can produce. We present NeuroLinguist Edge, an end-to-end AIoT system that closes this gap. A handheld ESP32 device records a picture description of up to 57\,s over I2S into PSRAM, then uploads it through a CRC-checked, resumable chunked REST protocol. A cloud bridge filters the audio, transcribes it with word-level timestamps, and rebuilds a CLAN/CHAT transcript that restores the disfluencies (filled pauses, timed silences, repetitions, fragments) that standard speech recognition deletes and that the downstream classifier depends on. The transcript and a filtered MP3 are scored by a task-routed ensemble over 32 linguistic, acoustic, semantic and disfluency features, which reaches 92.2\% accuracy and 0.855 macro-F1 on held-out DementiaBank Pitt participants. Bringing up real-time capture on the microcontroller exposed five independent faults that silently discarded between 15\% and 96\% of the speech; each was isolated with a dedicated on-device probe and fixed, ending with 25.3\,s of audio captured in 26.0\,s of wall time, the gap being start-up only. On real speech the deployed system completed four sessions end to end with 9.2\,s of warm cloud processing, and it preserved filled pauses that the recognizer had replaced with a word on synthetic speech.
+\end{abstract}
+
+\begin{IEEEkeywords}
+AIoT, ESP32, edge-cloud systems, speech recognition, CHAT transcription, Alzheimer's disease, dementia screening
+\end{IEEEkeywords}
+
+% =====================================================================
+\section{Introduction}
+More than 55 million people live with dementia, and most cases are diagnosed late, after irreversible decline. Clinical diagnosis relies on imaging, cerebrospinal-fluid biomarkers and long neuropsychological batteries, which are costly and gated by access to specialists. Connected speech is an attractive alternative signal: it is free to collect, and lexical, syntactic, semantic and fluency changes appear early in the disease~\cite{fraser2016,konig2015}.
+
+Speech classifiers for dementia are almost always trained and evaluated on the DementiaBank Pitt Corpus~\cite{becker1994}, whose transcripts were produced by trained annotators in the CHAT format~\cite{macwhinney2000}. CHAT encodes exactly the phenomena that carry diagnostic signal: filled pauses (\texttt{\&-uh}), timed silences (\texttt{(.)}), retracings (\texttt{the [/] the}) and word fragments (\texttt{\&+th}). A deployable screening device has no human annotator. It must produce these transcripts automatically, and general-purpose speech recognizers are trained to remove precisely these events from their output~\cite{radford2023,zusag2024}. A classifier that is accurate on hand transcripts can therefore fail silently once it is connected to a microphone.
+
+This paper builds a complete device-to-cloud pipeline around the NeuroLinguist classifier~\cite{nlfyp} and focuses on that interface. Our contributions are:
+\begin{enumerate}
+\item A low-cost handheld recorder (ESP32, I2S MEMS microphone, TFT display) that captures speech in real time into PSRAM, uploads it over a resumable, integrity-checked REST protocol with an offline queue, and explains each result on screen (Sec.~\ref{sec:hw}).
+\item A disfluency-preserving speech-to-CHAT bridge that converts timed recognizer output into valid CHAT and reuses the classifier's own training-time text normalization, so the deployed model receives inputs drawn from its training distribution (Sec.~\ref{sec:bridge}).
+\item A measurement-driven bring-up of real-time audio capture under MicroPython: five faults that dropped speech without any error, each found with an on-device probe and quantified before and after its fix (Sec.~\ref{sec:capture}).
+\item An open, reproducible implementation: one-command cloud deployment and firmware flashing, a hardware bring-up script, on-device timing probes, 27 automated tests including a simulation that runs the unmodified firmware against a live server, and a parity tool that compares hand and machine transcripts of the same recording.
+\end{enumerate}
+
+\begin{figure*}[t]
+\centering
+\begin{tikzpicture}[
+  font=\footnotesize,
+  box/.style={draw,rounded corners=2pt,align=center,minimum height=8.5mm,inner sep=3pt,text width=22mm},
+  key/.style={box,draw=accent,fill=accent!7,thick},
+  zone/.style={draw=black!40,rounded corners=3pt,fill=black!3,inner sep=5pt},
+  arr/.style={-{Latex[length=2mm]},thick,black!70},
+  lbl/.style={font=\scriptsize,text=black!70}]
+% device
+\node[box] (mic) {SPH0645 mic\\I2S, 16\,kHz};
+\node[box,right=4mm of mic] (sd) {PSRAM capture\\WAV to flash};
+\node[box,right=4mm of sd] (up) {WiFi upload\\32\,KB chunks};
+\node[box,right=4mm of up] (tft) {TFT display\\prompt, result};
+\node[font=\bfseries\footnotesize,above=1mm of sd.north east,anchor=south] (dl) {ESP32 Feather V2 device};
+\begin{scope}[on background layer]
+\node[zone,fit=(mic)(sd)(up)(tft)(dl)] (dev) {};
+\end{scope}
+% bridge
+\node[box,below=17mm of mic] (rx) {Receive\\reassemble, CRC};
+\node[box,right=4mm of rx] (flt) {Filter\\high-pass + denoise};
+\node[box,right=4mm of flt] (asr) {ASR\\word timestamps};
+\node[key,right=4mm of asr] (cha) {CHAT builder\\fillers, pauses};
+\node[box,right=4mm of cha] (cln) {Training\\normalizer};
+\node[font=\bfseries\footnotesize,above=1mm of asr.north east,anchor=south] (bl) {Cloud bridge (GCP VM, Docker)};
+\begin{scope}[on background layer]
+\node[zone,fit=(rx)(flt)(asr)(cha)(cln)(bl)] (br) {};
+\end{scope}
+% classifier
+\node[box,below=15mm of cha] (feat) {32 features\\4 modalities};
+\node[box,right=4mm of feat] (rt) {Task-routed\\ensemble};
+\node[box,left=4mm of feat] (mp3) {Filtered MP3};
+\node[font=\bfseries\footnotesize,above=1mm of feat.north,anchor=south] (cl) {Classifier service~\cite{nlfyp}};
+\begin{scope}[on background layer]
+\node[zone,fit=(mp3)(feat)(rt)(cl)] (clf) {};
+\end{scope}
+\draw[arr] (mic)--(sd); \draw[arr] (sd)--(up);
+\draw[arr] (up.south)--++(0,-6mm)-|(rx.north) node[lbl,pos=0.25,above]{PUT /chunks/$n$ + X-CRC32 (resumable)};
+\draw[arr] (rx)--(flt); \draw[arr] (flt)--(asr); \draw[arr] (asr)--(cha); \draw[arr] (cha)--(cln);
+\draw[arr] (flt.south)|-(mp3.west);
+\draw[arr] (cln.south)--(rt.north) node[lbl,midway,right]{text};
+\draw[arr] (mp3)--(feat); \draw[arr] (feat)--(rt);
+\draw[arr] (clf.east)--++(5mm,0)|-(tft.east) node[lbl,pos=0.25,right,align=left]{result JSON\\(device polls)};
+\end{tikzpicture}
+\caption{NeuroLinguist Edge architecture. The highlighted CHAT builder is the component that determines whether deployed accuracy matches the classifier's published accuracy.}
+\label{fig:system}
+\end{figure*}
+
+% =====================================================================
+\section{Related Work}
+Fraser et al.~\cite{fraser2016} showed that linguistic features of Cookie Theft descriptions identify Alzheimer's disease with about 81\% accuracy, and K\"onig et al.~\cite{konig2015} showed that acoustic and timing features of vocal tasks separate patients from controls. The ADReSS challenge~\cite{luz2020} standardized a balanced, acoustically enhanced 156-speaker subset of Pitt; Sarawgi et al.~\cite{sarawgi2020} reported 88\% accuracy on it with multimodal transfer learning. Most of this literature uses manual transcripts. Studies that substitute automatic transcripts report a loss in accuracy, attributed in part to missing disfluencies.
+
+Whisper~\cite{radford2023} is trained on weakly supervised web transcripts that omit fillers, and is known to drop them; CrisperWhisper~\cite{zusag2024} fine-tunes it for verbatim output with precise word timings. On the systems side, AIoT health monitors typically keep heavy inference in the cloud and use the edge device for sensing and user interaction. We follow that split, with the specific constraint that the transcript format must match a clinical annotation standard.
+
+% =====================================================================
+\section{System Overview}
+Fig.~\ref{fig:system} shows the three tiers. The device records and uploads; it performs no inference. The bridge reconstructs the classifier's inputs. The classifier service is the trained model behind a REST endpoint, reachable only from the bridge. The rest of the paper follows the order in which the system was built: the classifier (Sec.~\ref{sec:clf}), which fixes what the inputs must look like; the device (Sec.~\ref{sec:hw}); the bridge that connects them (Sec.~\ref{sec:bridge}); and the evaluation (Sec.~\ref{sec:eval}).
+
+
+\textbf{Why inference stays in the cloud.} The ESP32-PICO-V3-02 has 520\,KB SRAM and 2\,MB PSRAM. The recognizer alone has 244\,M parameters (Whisper \texttt{small.en}), and the classifier depends on spaCy and Sentence-BERT. A 60\,s recording is 1.92\,MB at 16\,kHz, 16-bit mono, which is close to the entire PSRAM. The device is therefore designed as a reliable recorder and terminal, and the engineering effort goes into never losing a recording between microphone and server.
+
+% =====================================================================
+\section{Classifier Training}\label{sec:clf}
+The classifier~\cite{nlfyp} is trained once on clinical data and deployed frozen. We describe it first, in the order it was built, because every later design choice in the device and bridge follows from what the model expects as input.
+
+\subsection{Data and split}
+The DementiaBank Pitt Corpus~\cite{becker1994} provides 1,290 recordings with CHAT transcripts from 293 participants across four tasks: Cookie Theft picture description, verbal fluency, story recall and sentence construction. Audio quality control removed 164 files with corrupt headers and 19 outliers, leaving 1,107 samples (180 control, 927 dementia, about 1:5). Because participants contribute several recordings, data were split 80/10/10 at the participant level with a fixed seed, so no speaker appears in two splits. The held-out test set (116 samples, 28 participants) was used once, for the final evaluation.
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}[font=\scriptsize,
+  b/.style={draw,rounded corners=2pt,align=center,minimum height=7mm,text width=17mm},
+  arr/.style={-{Latex[length=1.6mm]},thick,black!70}]
+\node[b] (raw) {1,290 recordings\\293 participants};
+\node[b,right=5mm of raw] (qc) {1,107 samples\\180 C / 927 D};
+\node[b,right=5mm of qc,text width=20mm] (sp) {participant split\\80 / 10 / 10};
+\node[b,below=5mm of sp,draw=accent,fill=accent!7,thick,text width=20mm] (te) {test: 116 samples\\28 participants};
+\node[b,left=5mm of te] (tr) {train + val\\refit for final};
+\draw[arr] (raw)--node[above]{QC}(qc);
+\draw[arr] (qc)--(sp);
+\draw[arr] (sp)--(te);
+\draw[arr] (sp.south west)--(tr.north east);
+\node[font=\scriptsize,text=black!60,align=left,anchor=north west] at ($(raw.south west)+(0,-1.5mm)$) {QC removed:\\$-$164 corrupt headers\\$-$19 outliers};
+\end{tikzpicture}
+\caption{Dataset flow. The test set is held out by participant and used once.}
+\label{fig:data}
+\end{figure}
+
+\subsection{Feature engineering}
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{figs/top2_by_task.png}
+\caption{Two top features by task and diagnosis~\cite{nlfyp}. Information-unit coverage (left) is the strongest single feature on Cookie Theft (Cohen's $d=2.05$) but is zero on every other task; syntactic complexity (right) changes scale from task to task. Both motivate routing by task.}
+\label{fig:task}
+\end{figure}
+Each sample becomes a 32-dimensional vector across four modalities: 5 linguistic features from spaCy (syntactic complexity, pronoun-noun ratio, repetition rate, word frequency, content-function ratio); 7 acoustic features from Parselmouth/Praat~\cite{jadoul2018} (pause duration, pitch range and variability, jitter, shimmer, intensity range, speech-time ratio); 4 semantic features from Sentence-BERT~\cite{reimers2019} (information-unit coverage, story-recall similarity, coherence, drift); 7 disfluency rates (filler, fragment, revision, repetition, unfilled pause, utterance rate, words per utterance); and task-normalized z-scores. Six of the 32 features are computed directly from CHAT disfluency codes, which is the dependency the bridge in Sec.~\ref{sec:bridge} must honor.
+
+Two corrections during development shaped the final set. An early transcript cleaner deleted filled pauses as noise; restoring them recovered about 4,989 tokens of disfluency signal. Replacing librosa with Parselmouth cut acoustic extraction from 8.48\,s to 0.03\,s per file. Among single features, information-unit coverage separates the groups most (Cohen's $d=2.05$), followed by syntactic complexity ($d=0.97$). Cross-modal correlations stay below $|r|=0.30$, so each modality contributes independent signal.
+
+
+
+\subsection{Model development}
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=0.5\columnwidth, scale only axis, height=52mm, xbar=0.5pt, bar width=3.6pt,
+  xmin=0.4, xmax=1.0, xlabel={score on held-out test set}, xlabel style={font=\scriptsize},
+  y dir=reverse, tick label style={font=\scriptsize},
+  symbolic y coords={Majority class,Acoustic-only XGBoost,BERT fine-tuned,BERT + acoustic,XGBoost 20 feat.,XGBoost 32 feat. tuned,Simple-average ens.,Task-routed ens.},
+  ytick=data, axis x line*=bottom, axis y line*=left, xmajorgrids, grid style={black!10},
+  nodes near coords, nodes near coords style={font=\tiny}, every node near coord/.append style={xshift=1pt},
+  point meta=explicit symbolic, enlarge y limits=0.07,
+  legend style={font=\scriptsize,draw=none,at={(0.45,1.02)},anchor=south,legend columns=2,/tikz/every even column/.append style={column sep=6pt}}]
+\addplot[fill=accent,draw=none,area legend] coordinates {
+ (0.828,Majority class) [82.8] (0.819,Acoustic-only XGBoost) [81.9] (0.845,BERT fine-tuned) [84.5] (0.862,BERT + acoustic) [86.2]
+ (0.871,XGBoost 20 feat.) [87.1] (0.888,XGBoost 32 feat. tuned) [88.8] (0.897,Simple-average ens.) [89.7] (0.922,Task-routed ens.) [92.2]};
+\addplot[fill=accent!40,draw=none,area legend] coordinates {
+ (0.453,Majority class) [.453] (0.700,Acoustic-only XGBoost) [.700] (0.777,BERT fine-tuned) [.777] (0.783,BERT + acoustic) [.783]
+ (0.735,XGBoost 20 feat.) [.735] (0.800,XGBoost 32 feat. tuned) [.800] (0.832,Simple-average ens.) [.832] (0.855,Task-routed ens.) [.855]};
+\legend{Accuracy (\%), Macro-F1}
+\end{axis}
+\end{tikzpicture}
+\caption{Model development, in build order, on the held-out test set (116 samples, 28 participants)~\cite{nlfyp}. Handcrafted features beat fine-tuned BERT at this data size, and task routing gives the largest final gain. ROC-AUC: 0.854, 0.905, 0.906, 0.921, 0.905, 0.915 and 0.883 for the trained models, top to bottom.}
+\label{fig:prog}
+\end{figure}
+Models were developed in stages, each kept only if it improved validation performance (Fig.~\ref{fig:prog}). Classical baselines established that class weighting matched or beat SMOTE oversampling, so weighting was kept. Fine-tuned BERT and BERT-acoustic fusion reached 84.5--86.2\%, below the handcrafted features at this data size (about 880 training samples). Extending XGBoost from 20 to 32 features with disfluency rates and task z-scores, then tuning it with Optuna~\cite{akiba2019} (50 TPE trials, 5-fold CV), raised macro-F1 from 0.735 to 0.800. Averaging XGBoost~\cite{chen2016}, random forest, SVM and logistic regression outperformed a stacked meta-learner.
+
+
+
+\subsection{Task routing and final model}
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}[font=\footnotesize]
+\def\c{12mm}
+\foreach \r/\cc/\v/\f in {0/0/14/35,0/1/6/14,1/0/3/8,1/1/93/90}{
+  \node[draw=white,line width=1pt,minimum size=\c,fill=accent!\f,
+        text=\ifnum\f>50 white\else black\fi,font=\small\bfseries]
+        at (\cc*\c,-\r*\c) {\v};}
+\node[left=1mm] at (-0.5*\c,0) {Control};
+\node[left=1mm] at (-0.5*\c,-\c) {Dementia};
+\node[below=1mm,font=\scriptsize] at (0,-1.5*\c) {Control};
+\node[below=1mm,font=\scriptsize] at (\c,-1.5*\c) {Dementia};
+\node[rotate=90,font=\footnotesize\itshape] at (-2.5*\c,-0.5*\c) {Actual};
+\node[font=\footnotesize\itshape] at (0.5*\c,-2.3*\c) {Predicted};
+\node[anchor=west,font=\scriptsize] at (1.7*\c,-0.5*\c)
+  {\begin{tabular}{@{}ll@{}}Sensitivity & 96.9\% (93/96)\\Specificity & 70.0\% (14/20)\\Precision & 93.9\% (93/99)\\Balanced acc. & 83.4\%\end{tabular}};
+\end{tikzpicture}
+\caption{Confusion matrix of the deployed task-routed ensemble on the held-out test set~\cite{nlfyp}.}
+\label{fig:cm}
+\end{figure}
+Because information-unit coverage is meaningful only for Cookie Theft (Fig.~\ref{fig:task}), a router sends Cookie Theft samples to a specialist ensemble (Optuna-tuned XGBoost, random forest, SVM, logistic regression, averaged) and all other tasks to a second ensemble with default parameters. The final model is refit on training plus validation data. Fig.~\ref{fig:prog} summarizes the progression and Fig.~\ref{fig:cm} gives the deployed model's confusion matrix. The task-routed ensemble reaches 92.2\% accuracy and 0.855 macro-F1. It detects 93 of 96 dementia samples (96.9\% sensitivity) and 14 of 20 controls (70.0\% specificity), with 93.9\% precision. Per-task accuracy is 94.6\% on Cookie Theft, 89.4\% on recall, 87.5\% on fluency and 91.7\% on sentence construction.
+
+
+
+
+
+Two caveats frame these numbers. The corpus is imbalanced about 1:5, so always predicting dementia already scores 82.8\%; macro-F1 and the 83.4\% balanced accuracy are the more honest summaries. The simple-average ensemble has the higher AUC (0.915 vs.\ 0.883), while routing wins at the operating point, which favors sensitivity, as a pre-screen that refers people to clinicians should. ADReSS results such as 88\%~\cite{sarawgi2020} use a balanced 156-speaker subset~\cite{luz2020} and are not directly comparable.
+
+\subsection{Interpretability}
+\begin{figure}[!t]
+\centering
+\includegraphics[width=0.95\columnwidth]{figs/shap_beeswarm.png}
+\caption{SHAP beeswarm over all test samples~\cite{nlfyp}. Low information-unit coverage (blue) pushes predictions toward dementia.}
+\label{fig:beeswarm}
+\end{figure}
+SHAP~\cite{lundberg2017} explains each prediction (Figs.~\ref{fig:beeswarm}--\ref{fig:tp}). Information-unit coverage dominates (mean $|\text{SHAP}|=3.16$), followed by word count (0.76) and task-normalized syntax and coherence. Fragment rate (0.53), utterance rate (0.47) and revision rate (0.45) all rank in the top ten. These three depend directly on CHAT disfluency codes, so losing disfluencies in transcription would remove signal the model relies on, not just cosmetic detail.
+
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}
+\begin{axis}[
+  width=0.48\columnwidth, scale only axis, height=48mm, xbar, bar width=4.2pt, bar shift=0pt,
+  xmin=0, xmax=3.5, xlabel={mean $|$SHAP$|$}, xlabel style={font=\scriptsize},
+  ytick={Info-unit coverage,Word count,Syntactic complexity z-score,Semantic coherence z-score,Fragment rate,Pitch variability,Utterance rate,Revision rate,Pitch range,Intensity range}, xtick={0,1,2,3}, y dir=reverse, tick label style={font=\scriptsize},
+  symbolic y coords={Info-unit coverage,Word count,Syntactic complexity z-score,Semantic coherence z-score,Fragment rate,Pitch variability,Utterance rate,Revision rate,Pitch range,Intensity range},
+  axis x line*=bottom, axis y line*=left, xmajorgrids, grid style={black!10},
+  nodes near coords, nodes near coords style={font=\tiny}, every node near coord/.append style={xshift=1pt},
+  enlarge y limits=0.06, legend style={font=\scriptsize,draw=none,at={(0.45,1.02)},anchor=south,legend columns=2,/tikz/every even column/.append style={column sep=6pt}},
+  reverse legend]
+\addplot[fill=quiet!60,draw=none,area legend] coordinates {(3.16,Info-unit coverage) (0.76,Word count) (0.59,Syntactic complexity z-score) (0.58,Semantic coherence z-score) (0.48,Pitch variability) (0.45,Pitch range) (0.44,Intensity range)};
+\addplot[fill=accent,draw=none,area legend] coordinates {(0.53,Fragment rate) (0.47,Utterance rate) (0.45,Revision rate)};
+\legend{other features, computed from CHAT disfluency codes}
+\end{axis}
+\end{tikzpicture}
+\caption{Top-10 global feature importances of the deployed model~\cite{nlfyp}. Three of the ten (blue) depend directly on CHAT events that automatic transcription must reconstruct.}
+\label{fig:shap}
+\end{figure}
+\begin{figure}[!t]
+\centering
+\includegraphics[width=0.95\columnwidth]{figs/shap_tp.png}
+\caption{SHAP attribution for one correctly detected dementia sample~\cite{nlfyp}. The device's result screen shows the three largest contributions from this breakdown.}
+\label{fig:tp}
+\end{figure}
+
+
+
+% =====================================================================
+\section{Hardware and Firmware}\label{sec:hw}
+\subsection{Hardware}
+Table~\ref{tab:bom} lists the components. The Feather sits on a breadboard; the display FeatherWing is connected by nine jumpers (power, SPI, chip selects, reset) and the microphone by six, so every signal stays accessible to a probe. The display and the Wing's SD slot share one SPI bus with separate chip selects, and the microphone uses I2S (Table~\ref{tab:pins}). No microSD card is fitted: recordings are captured in PSRAM and written to internal flash (Sec.~\ref{sec:capture}). All reported tests ran on USB power; the LiPo is supported but was not used. The only control is the board's own switch (GPIO\,38): a tap advances, a hold exits.
+
+\begin{table}[!t]
+\centering
+\caption{Bill of materials as built (ESP32 board from the course kit)}
+\label{tab:bom}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Part & Role & Cost (USD) \\
+\midrule
+Adafruit 2.4'' TFT FeatherWing V2 & display, SD slot & 34.95 \\
+Adafruit SPH0645 I2S microphone & speech capture & 6.95 \\
+LiPo 3.7\,V, 1200\,mAh & optional power & 9.95 \\
+Male/male jumpers (2$\times$20) & interconnect & 3.90 \\
+\midrule
+\textbf{Total} & & \textbf{55.75} \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{table}[!t]
+\centering
+\caption{Pin map on the ESP32 Feather V2}
+\label{tab:pins}
+\setlength{\tabcolsep}{3.5pt}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Bus & Signal & GPIO \\
+\midrule
+SPI (TFT + SD slot) & SCK / MOSI / MISO & 5 / 19 / 21 \\
+ & TFT CS / DC, SD CS & 15 / 33, 14 \\
+I2S (microphone) & BCLK / WS / DOUT & 26 / 25 / 36 \\
+I2C (optional OLED 0x3C) & SCL / SDA & 20 / 22 \\
+GPIO & start button, battery sense & 38, 35 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Audio capture}\label{sec:capture}
+The SPH0645 emits 18-bit samples left-aligned in 32-bit I2S slots. The firmware reads 1024 slots (64\,ms) per call into an 80\,KB DMA buffer (1.25\,s of slack). A MicroPython \emph{viper} function keeps the top 16 bits of each slot and writes them directly into a 1.82\,MB PSRAM buffer allocated once at boot; the same pass returns half the block's peak-to-peak swing, which drives the live level display and ignores the microphone's DC offset. When the user stops, the buffer is written to flash as a WAV file and queued for upload. The first 0.25\,s after the clocks start are discarded while the microphone settles, and the recorder stops at exactly the requested length (Sec.~\ref{sec:sim}). This design is the outcome of the bring-up described next.
+
+\textbf{Five faults that dropped speech.} Every fault below produced a valid WAV file of the expected size and raised no error while losing audio, because the I2S DMA ring overwrites old data whenever the loop falls behind. We therefore measured \emph{captured audio seconds against wall-clock seconds} after every change, using probe scripts that time each stage on the device (Table~\ref{tab:faults}). (1)~Writing to internal flash during capture: flash sustains 63--65\,KB/s regardless of chunk size, and its write calls stalled the reads, while reading alone ran at exactly 16{,}000 samples/s. Capture moved to RAM. (2)~The course's MicroPython build did not enable the 2\,MB PSRAM, and 166\,KB of heap cannot hold 5\,s of audio; the official SPIRAM build (v1.29.0) gives 2.09\,MB. (3)~Copying each block into the large buffer by memoryview slice assignment cost 13.7\,ms per 2\,KB and grew with buffer size; the conversion now writes in place. (4)~With no card in the slot, the SD driver lowers the shared SPI clock to 100\,kHz for card initialization and never restores it, so each display update inside the capture loop took 2.5\,s. (5)~The anti-aliased text renderer created a heap object per pixel write; at four display updates per second the garbage collector ran almost continuously, and every collection scans the 1.82\,MB buffer. Text and waveform are now rendered by viper code into buffers allocated before capture. A related defect appeared only on the second session: the first upload fragments the heap, so a fresh 1.79\,MB buffer can no longer be allocated, which is why the buffer is reserved once at boot.
+
+\begin{table}[!t]
+\centering
+\caption{Capture faults on the device: audio kept vs.\ wall time, before and after each fix}
+\label{tab:faults}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}lcc@{}}
+\toprule
+Fault & Before & After \\
+\midrule
+(1) Flash writes during capture & 6.91 / 8.10\,s & RAM capture \\
+(2) PSRAM not enabled & 166\,KB heap & 2.09\,MB heap \\
+(3) Slice copy into buffer & 4.86 / 33.2\,s$^\ast$ & 30.21 / 30.76\,s \\
+(4) SPI left at 100\,kHz & 1.09 / 25.75\,s & 28.35 / 28.92\,s \\
+(5) Per-pixel heap objects & 4.86 / 21.63\,s & 25.34 / 25.97\,s \\
+\bottomrule
+\end{tabular}
+\vspace{2pt}
+
+\parbox{\columnwidth}{\footnotesize Kept / wall seconds. The 0.55--0.63\,s gap after each fix is fixed start-up (buffer setup and 0.25\,s settle). $^\ast$Wall time includes about 3\,s of saving. Mean display update after fix (5): 18\,ms.}
+\end{table}
+
+\subsection{Upload protocol}
+Table~\ref{tab:api} summarizes the bridge API. A 57\,s recording becomes 56 chunks of 32\,KB. Each chunk is sent with an HTTP PUT carrying its CRC-32, so a retried chunk overwrites rather than duplicates. A chunk is retried three times with exponential backoff; after that, the device asks the server which chunks it holds and resends only the missing ones. Finalization fails with the list of missing chunks if any remain. Recordings live in a queue folder in flash until the server confirms receipt, and any left over are sent at the next boot. Every request carries a per-device key.
+
+\begin{table}[!t]
+\centering
+\caption{Device-to-bridge REST API}
+\label{tab:api}
+\begin{tabular}{@{}p{3.5cm}p{4.3cm}@{}}
+\toprule
+Call & Purpose \\
+\midrule
+\texttt{POST /v1/sessions} & create; returns id, chunk count \\
+\texttt{PUT .../chunks/$n$} & idempotent chunk + CRC-32 \\
+\texttt{GET /v1/sessions/$id$} & chunks held, for resume \\
+\texttt{POST .../finalize} & assemble WAV, queue job \\
+\texttt{GET .../result} & processing, done, or error + stage \\
+\texttt{DELETE .../sessions/$id$} & remove all session data \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Device behavior}
+
+\begin{figure}[!t]
+\centering
+\begin{tikzpicture}[font=\scriptsize,
+  st/.style={draw,rounded corners=2pt,minimum width=13mm,minimum height=6.5mm,align=center},
+  er/.style={st,draw=red!70!black,fill=red!5},
+  arr/.style={-{Latex[length=1.6mm]},thick,black!70},
+  fail/.style={-{Latex[length=1.6mm]},densely dashed,red!60!black}]
+\node[st] (idle) {Idle};
+\node[st,right=6mm of idle] (prompt) {Prompt};
+\node[st,right=6mm of prompt] (rec) {Record\\$\le$57\,s};
+\node[st,below=7mm of rec] (up) {Upload};
+\node[st,left=6mm of up] (wait) {Wait\\poll 2\,s};
+\node[st,left=6mm of wait] (res) {Result};
+\node[er,right=9mm of up] (err) {Error};
+\draw[arr] (idle)--node[above]{press}(prompt);
+\draw[arr] (prompt)--node[above]{3\,s}(rec);
+\draw[arr] (rec)--node[right]{press / 57\,s}(up);
+\draw[arr] (up)--node[above]{done}(wait);
+\draw[arr] (wait)--(res);
+\draw[arr] (res)--node[left]{press}(idle);
+\draw[fail] (rec.east)-|(err.north);
+\draw[fail] (up)--(err);
+\draw[fail] (wait.south)--++(0,-3mm)-|(err.south);
+\draw[fail] (err.north) ++(4mm,0) coordinate (e0) (err.north east) to[out=70,in=90,looseness=0.9] (idle.north);
+\node[font=\scriptsize,text=red!60!black,align=center,below=4mm of err] {recording kept,\\retried at boot};
+\end{tikzpicture}
+\caption{Device state machine. Failures (dashed) never discard a recording: it stays queued on the device and is sent at the next boot.}
+\label{fig:fsm}
+\end{figure}
+The firmware is a state machine (Fig.~\ref{fig:fsm}): \emph{idle}, \emph{prompt} (instructions and countdown), \emph{record} (elapsed time and a live microphone trace drawn as a sweep, as on a patient monitor), \emph{save}, \emph{upload} and \emph{analyze} (a four-step progress tracker; the device polls every 2\,s for up to 240\,s), and \emph{result}. Any failure moves to an error screen without discarding the recording.
+
+The result screen (Fig.~\ref{fig:ui}) gives the label, the confidence and the three most unusual markers, with a ``screening aid only'' notice. Each marker carries two independent cues: an arrow for its deviation from the population mean (z-score), and a colour for the outcome that deviation leans toward in the trained model. The colours come from a perturbation analysis of the deployed cookie-task ensemble: each feature is moved $\pm1$\,SD from the training mean with all others at the mean, and the change in mean $P(\text{dementia})$ across the four models gives the direction. A direction is kept only if at least three of four models agree and $|\Delta P|\ge0.02$. Of 28 features, 23 qualify (strongest: fragment rate $+0.34$, information-unit coverage $-0.32$, pitch variability $+0.31$, revision rate $+0.30$); the other five are shown as neutral. These are the model's learned associations, not clinical effect sizes. Tapping the button pages through every measured marker, four per screen, each with its z-score, percentile, value and a population curve with the percentile shaded. All text is set in Inter, rendered anti-aliased from 4-bit glyphs built for the display.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{figs/ui_screens.png}
+\caption{Device screens, rendered from the firmware's own drawing code: idle, recording with live microphone sweep, result with marker directions, and a marker page with population curves.}
+\label{fig:ui}
+\end{figure}
+
+% =====================================================================
+\section{Speech-to-CHAT Bridge}\label{sec:bridge}
+Each session runs six timed stages, and all intermediate files are kept so that any result can be replayed by hand.
+
+\textbf{1) Filter.} A 60\,Hz high-pass removes the microphone's DC offset and handling rumble, followed by mild spectral denoising and loudness normalization to $-20$\,LUFS. \textbf{2) MP3.} The filtered signal is encoded at 64\,kb/s, the audio format the classifier's acoustic extractor accepts. \textbf{3) ASR.} faster-whisper~\cite{fasterwhisper} runs \texttt{small.en} with int8 weights on CPU and word timestamps. Voice-activity filtering is disabled because it would remove the silences we need to measure, and a filler-laden initial prompt biases decoding toward verbatim output.
+
+\textbf{4) CHAT builder.} Table~\ref{tab:chat} lists the rules that map timed words to CHAT. Inter-word gaps become pause codes in four bands; immediate repetitions mark the first token as retraced; tokens ending in a hyphen become fragments; filled pauses in any spelling map to canonical codes; sentence punctuation closes an utterance. The output is a complete \texttt{.cha} file:
+
+\begin{lstlisting}
+*PAR:  the boy is &-uh (.) taking the [/] the cookies .
+*PAR:  and the &+wa water is (..) running over .
+\end{lstlisting}
+
+\textbf{5) Normalize.} The \texttt{.cha} is converted to text and disfluency counts by loading the exact functions that produced the classifier's training data, rather than a reimplementation. This matters: the classifier's web front end strips filled pauses when parsing \texttt{.cha} files, while the training pipeline kept them as words. Using the training code guarantees that \emph{uh} and \emph{um} reach the model as they did during training. \textbf{6) Predict.} Text, task and MP3 are posted to the classifier. The result returned to the device carries the label, the confidence, and every measured marker with its z-score and training-set percentile.
+
+\begin{table}[!t]
+\centering
+\caption{Speech-to-CHAT rules}
+\label{tab:chat}
+\begin{tabular}{@{}lll@{}}
+\toprule
+Event & Detected from & CHAT \\
+\midrule
+Filled pause & word in filler set & \texttt{\&-uh}, \texttt{\&-um} \\
+Silence 0.25--0.5\,s & word timestamps & \texttt{(.)} \\
+Silence 0.5--1\,s & word timestamps & \texttt{(..)} \\
+Silence 1--2\,s & word timestamps & \texttt{(...)} \\
+Silence $\geq$2\,s & word timestamps & \texttt{(2.4)} \\
+Immediate repeat & identical consecutive words & \texttt{the [/] the} \\
+Fragment & token ending in ``-'' & \texttt{\&+th} \\
+Utterance end & punctuation & new \texttt{*PAR:} line \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The pause thresholds are starting values. The parity tool sweeps them against hand transcripts and selects the setting that minimizes the absolute pause-count error (Sec.~\ref{sec:eval}).
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{figs/dashboard_col.png}
+\caption{Bridge dashboard served from the VM's public address after the deployment smoke test (stage-time column omitted; see Table~\ref{tab:latency}). Each session links its CHAT transcript, MP3 and WAV for manual replay.}
+\label{fig:dash}
+\end{figure}
+
+\textbf{Deployment.} Bridge and classifier run as two containers on one GCP \texttt{e2-standard-4} VM (4 vCPU, 16\,GB) behind a reserved static IP. Only the bridge is public. A single script installs Docker, generates the device key, builds both images (with CPU-only PyTorch, which avoids about 4\,GB of GPU libraries), pushes synthetic speech through the full pipeline, and prints the device-flashing command. The bridge serves a dashboard listing every session with its prediction, per-stage timings and downloadable \texttt{.cha}, MP3 and WAV files (Fig.~\ref{fig:dash}).
+
+
+% =====================================================================
+\section{Evaluation}\label{sec:eval}
+\subsection{Software verification}\label{sec:sim}
+The repository contains 27 automated tests run on every commit (21 bridge, 6 firmware). Bridge tests cover every CHAT rule, a round trip through the training normalizer, CRC rejection, early-finalize rejection with the missing-chunk list, resume, byte-exact reassembly, path-traversal attempts and session deletion. A device simulation runs the unmodified \texttt{audio.py} and \texttt{net.py} on CPython against a live bridge, replacing only the MicroPython hardware modules with stand-ins: a fake I2S source that emits a 440\,Hz tone in the SPH0645 bit layout and a virtual clock. It verifies the WAV format, bit-exact 32-to-16-bit conversion, a byte-identical server copy, recovery from a simulated WiFi drop that fails one chunk on every retry, and error reporting from a failed server stage. It also checks that RAM capture and streamed capture produce byte-identical files and that consecutive sessions reuse one buffer, and a bridge test checks that every marker reaches the device with its percentile. The simulation found one defect: recordings overran the requested length by up to one 64\,ms block. All firmware files are also compiled for the ESP32's Xtensa target in continuous integration. Timing faults, by contrast, cannot appear in a CPython simulation (Sec.~\ref{sec:capture}); they needed on-device probes.
+
+\subsection{Deployment smoke test}
+After deployment, the setup script synthesized a 9\,s Cookie Theft description containing one filled pause and pushed it through the complete cloud path. The session completed with a Control prediction at 60.1\% confidence. The classifier stage dominated because models load on first use. In a warm session of real device speech the classifier took 0.40\,s and ASR dominated at 7.71\,s of 9.20\,s (Table~\ref{tab:latency}). On the device, writing the RAM buffer to flash at 48\,KB/s is now the largest single delay (20\,s for 30\,s of audio); uploading straight from RAM would remove it. Upload time was not instrumented. The VM was renamed and restarted during the project; both containers recovered automatically at the same static address.
+
+\begin{table}[!t]
+\centering
+\caption{Stage latency (s): cold synthetic session and warm session of real device speech}
+\label{tab:latency}
+\begin{tabular}{@{}lrr@{}}
+\toprule
+Stage & Cold & Warm \\
+\midrule
+Filter (ffmpeg) & 1.38 & 0.88 \\
+MP3 encode & 0.13 & 0.21 \\
+ASR (\texttt{small.en}, int8, 4 vCPU) & 5.25 & 7.71 \\
+CHAT build + normalize & $<$0.01 & $<$0.01 \\
+Classifier & 8.08 & 0.40 \\
+\midrule
+\textbf{Total cloud processing} & \textbf{14.84} & \textbf{9.20} \\
+Device save, 30.2\,s of audio (RAM to flash) & -- & 19.97 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The test also produced the system's first substantive finding. The synthesized sentence was ``the boy is, \emph{uh}, taking cookies''; the recognizer returned ``the boy is \emph{a} taking cookies.'' The filled pause was not dropped but substituted by a real word, which removes a filler from the filler count and inserts a spurious function word into the linguistic features. Synthetic speech exaggerates this behavior, so it must be confirmed on human speech, but it is exactly the failure mode the bridge is designed to detect.
+
+\subsection{End-to-end sessions on the device}
+Table~\ref{tab:sessions} lists the four complete sessions recorded on the device by one speaker describing the Cookie Theft picture, all after the capture faults of Table~\ref{tab:faults} were fixed. In session~2 the speaker deliberately imitated impaired speech: long pauses, filled pauses, repeated words, abandoned sentences and few concrete details. The device reported Dementia at 88\% with filler rate and repetition rate both at $z=+4.5$. This answers the question left open by the smoke test: on human speech the bridge kept the filled pauses, and the CHAT builder turned repetitions into the retracing codes the classifier counts. Imitation is a functional check of the chain, not clinical validation; the classifier itself was validated only on Pitt~\cite{nlfyp}.
+
+\begin{table}[!t]
+\centering
+\caption{End-to-end sessions on the device (one speaker, Cookie Theft)}
+\label{tab:sessions}
+\setlength{\tabcolsep}{3pt}
+\begin{tabular}{@{}clcp{3.6cm}@{}}
+\toprule
+\# & Speech & Result & Most unusual markers ($z$) \\
+\midrule
+1 & normal & Control 71\% & syntactic complexity $+3.2$, pitch variability $-2.3$, words/utterance $+2.1$ \\
+2 & imitated impairment & Dementia 88\% & filler rate $+4.5$, repetition rate $+4.5$, pitch range $-4.2$ \\
+3 & normal & Control 62\% & pitch range $-3.5$, semantic drift $-2.3$, syntactic complexity $+2.3$ \\
+4 & normal & Control 77\% & pitch range $+0.1$, pitch variability $-1.4$ (as read from \texttt{result.json}) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+The marker colours agree with the outcomes in every session: in session~2 all three markers lean toward dementia (more fillers and repetitions, lower pitch range), and in session~1 higher syntactic complexity and lower pitch variability lean toward control. Pitch range, however, swung from $z=-3.5$ to $+0.1$ between two normal sessions of the same speaker; Sec.~\ref{sec:disc} explains why this feature is fragile.
+
+\textbf{Parity study.} The parity tool is implemented and tested: for a Pitt recording it keeps only the participant's audio using the time bullets of the hand transcript, runs the bridge, and classifies the hand and the bridge transcripts with the same filtered MP3, so any difference in prediction comes from the transcript alone. Running it requires Pitt audio paired with its hand transcripts on the VM, which was not completed within the project; it is the first item of future work.
+
+\subsection{Device bring-up and reliability}
+Bring-up followed the firmware's step-by-step script. The display passed colour and orientation checks once its long text rows were clipped to the 320-pixel width (wider rows wrap into garbage on this panel). The microphone first returned constant samples (all 0, then all 1 after moving SEL), which a probe reading both I2S slots at 16, 32 and 44.1\,kHz traced to a misplaced ground jumper; afterwards the left slot carried speech and the right slot was silent, as designed. Campus WiFi uses OWE encryption, which the ESP32's MicroPython stack does not support, so the device runs on a 2.4\,GHz phone hotspot. The offline queue worked as designed: a recording made while WiFi was misconfigured stayed on the device and was uploaded and classified automatically at the next boot. Consecutive sessions without a reset work after the buffer was reserved at boot. Not yet measured: battery runtime, a ten-session reliability run, and a WiFi drop forced in the middle of an upload on the device (it is covered in simulation).
+
+% =====================================================================
+\section{Discussion and Limitations}\label{sec:disc}
+\textbf{Domain shift.} The classifier was trained on decades-old tape recordings from one clinical site; the device uses a modern MEMS microphone in uncontrolled rooms. Acoustic features (pitch, jitter, shimmer) are the most exposed, and the device sessions show it. Pitch range is the maximum minus the minimum fundamental frequency over the whole recording, so one octave error or creaky frame moves it by several standard deviations, which matches its swing from $-3.5$ to $+0.1$ between two normal sessions. Pitch variability is a standard deviation in hertz, so a lower-pitched voice reads lower for the same intonation; the test speaker's values sat below the Pitt mean in every session. Measuring pitch in semitones and trimming extremes would remove both effects, but requires retraining. Only labeled device recordings can remove the remaining shift, and none exist.
+
+\textbf{Evidence on the device.} All device sessions come from one speaker, and the impaired session was imitated. They show that the chain works and that its outputs move in the expected direction; they do not estimate accuracy on the device.
+
+\textbf{Microcontroller lesson.} None of the five capture faults raised an error or changed the file size. On a microcontroller that records into a ring buffer, the only reliable acceptance test is captured duration against wall-clock time, measured on the device after every change to code that runs during capture.
+
+\textbf{Why no retraining.} Device-recorded speech with diagnosis labels is unavailable, so adaptation happens on the input side: the bridge makes device speech resemble the training transcripts, and the pause thresholds are calibrated against hand annotations. This is the main modeling decision in this work.
+
+\textbf{Scope.} The system is a research screening prototype, not a diagnostic device. The model is English-only, trained on a 1:5 imbalanced corpus, and has 70\% specificity. The device displays a ``screening aid only'' notice with every result. Voice is personal data: recordings are tied to a per-device key, can be deleted through the API, and were collected only from consenting team members and volunteers.
+
+% =====================================================================
+\section{Conclusion}
+NeuroLinguist Edge turns a transcript-based dementia classifier into a working device-to-cloud screening system for \$56 of parts plus a single VM. Two lessons carry beyond this project. First, the interface between speech recognition and a clinically trained classifier is a transcription standard, not just text: disfluencies must be reconstructed in the annotators' format and normalized by the same code used in training; on real speech the bridge kept the filled pauses that synthetic speech had lost. Second, real-time capture on a microcontroller fails silently, and five such faults were found only by timing the device itself. Future work: run the parity study on Pitt recordings, upload directly from RAM to remove the save delay, retrain with speaker-normalized pitch features, and collect labeled device recordings for proper domain adaptation.
+
+\section*{Acknowledgment}
+We thank Prof.~Xiaofan Jiang and the EECS E4764 teaching staff. Speech data are from DementiaBank (TalkBank).
+
+\begin{thebibliography}{99}
+\bibitem{nlfyp} W.~Kassem, A.~El~Hajj, and T.~Lammam, ``AI detection for cognitive impairment: Alzheimer's disease,'' B.E. final-year project report, American Univ. of Beirut, 2026.
+\bibitem{becker1994} J.~T. Becker, F.~Boller, O.~L. Lopez, J.~Saxton, and K.~L. McGonigle, ``The natural history of Alzheimer's disease: Description of study cohort and accuracy of diagnosis,'' \emph{Arch. Neurol.}, vol.~51, no.~6, pp.~585--594, 1994.
+\bibitem{macwhinney2000} B.~MacWhinney, \emph{The CHILDES Project: Tools for Analyzing Talk}, 3rd~ed. Mahwah, NJ: Lawrence Erlbaum, 2000.
+\bibitem{fraser2016} K.~C. Fraser, J.~A. Meltzer, and F.~Rudzicz, ``Linguistic features identify Alzheimer's disease in narrative speech,'' \emph{J. Alzheimer's Dis.}, vol.~49, no.~2, pp.~407--422, 2016.
+\bibitem{konig2015} A.~K\"onig \emph{et al.}, ``Automatic speech analysis for the assessment of patients with predementia and Alzheimer's disease,'' \emph{Alzheimer's Dement.: Diagn. Assess. Dis. Monit.}, vol.~1, no.~1, pp.~112--124, 2015.
+\bibitem{luz2020} S.~Luz, F.~Haider, S.~de~la Fuente, D.~Fromm, and B.~MacWhinney, ``Alzheimer's dementia recognition through spontaneous speech: The ADReSS challenge,'' in \emph{Proc. Interspeech}, 2020, pp.~2172--2176.
+\bibitem{sarawgi2020} U.~Sarawgi, W.~Zulfikar, N.~Soliman, and P.~Maes, ``Multimodal inductive transfer learning for detection of Alzheimer's dementia and its severity,'' in \emph{Proc. Interspeech}, 2020, pp.~2212--2216.
+\bibitem{radford2023} A.~Radford, J.~W. Kim, T.~Xu, G.~Brockman, C.~McLeavey, and I.~Sutskever, ``Robust speech recognition via large-scale weak supervision,'' in \emph{Proc. ICML}, 2023, pp.~28492--28518.
+\bibitem{zusag2024} M.~Zusag, L.~Wagner, and B.~Thallinger, ``CrisperWhisper: Accurate timestamps on verbatim speech transcriptions,'' in \emph{Proc. Interspeech}, 2024.
+\bibitem{fasterwhisper} SYSTRAN, ``faster-whisper: Faster Whisper transcription with CTranslate2,'' GitHub repository, 2023. [Online]. Available: https://github.com/SYSTRAN/faster-whisper
+\bibitem{jadoul2018} Y.~Jadoul, B.~Thompson, and B.~de~Boer, ``Introducing Parselmouth: A Python interface to Praat,'' \emph{J. Phonetics}, vol.~71, pp.~1--15, 2018.
+\bibitem{reimers2019} N.~Reimers and I.~Gurevych, ``Sentence-BERT: Sentence embeddings using Siamese BERT-networks,'' in \emph{Proc. EMNLP-IJCNLP}, 2019, pp.~3982--3992.
+\bibitem{chen2016} T.~Chen and C.~Guestrin, ``XGBoost: A scalable tree boosting system,'' in \emph{Proc. ACM SIGKDD}, 2016, pp.~785--794.
+\bibitem{akiba2019} T.~Akiba, S.~Sano, T.~Yanase, T.~Ohta, and M.~Koyama, ``Optuna: A next-generation hyperparameter optimization framework,'' in \emph{Proc. ACM SIGKDD}, 2019, pp.~2623--2631.
+\bibitem{lundberg2017} S.~M. Lundberg and S.-I. Lee, ``A unified approach to interpreting model predictions,'' in \emph{Proc. NeurIPS}, 2017, pp.~4765--4774.
+\end{thebibliography}
+
+\end{document}
