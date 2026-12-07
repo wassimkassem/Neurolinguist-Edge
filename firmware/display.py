@@ -38,182 +38,142 @@ class _NoPin:
 
 
 class TftScreen:
-    """320x240 ILI9341. Visual style: dark navy, one accent blue, status header on
-    every screen, a 4-step pipeline tracker while sending. Only recording() runs during
-    capture, so it redraws just the timer and the level meter."""
+    """320x240 ILI9341. Instrument-style UI: near-black ground, hairline rules,
+    anti-aliased Inter type (aafont.py), one accent, colour only where it carries
+    meaning. Only recording() runs during capture; it redraws the timer and two thin
+    bars (about the same SPI traffic as the old 8x8 version)."""
     W, H = 320, 240
+    M = 16                                   # outer margin
     kind = "tft"
-    HEADER = 26
     STEPS = ("Record", "Send", "Analyze", "Result")
 
     def __init__(self, spi):
         from ili9341 import Display, color565
-        from xglcd_font import XglcdFont
+        from aafont import AAFont
         c = color565
         self.BLACK = 0
-        self.BG = c(8, 12, 26)
-        self.PANEL = c(22, 30, 52)
-        self.LINE = c(48, 60, 92)
-        self.WHITE = c(255, 255, 255)
-        self.GREY = c(150, 160, 182)
-        self.DIM = c(90, 100, 128)
-        self.ACCENT = c(70, 140, 255)
-        self.GREEN = c(60, 200, 120)
-        self.AMBER = c(255, 180, 40)
-        self.RED = c(235, 70, 70)
+        self.BG = c(10, 12, 16)
+        self.HAIR = c(38, 43, 52)
+        self.T1 = c(236, 238, 241)
+        self.T2 = c(152, 160, 172)
+        self.T3 = c(96, 104, 116)
+        self.ACCENT = c(122, 162, 247)
+        self.POS = c(86, 184, 142)           # Control
+        self.NEG = c(226, 166, 92)           # Dementia
+        self.RED = c(229, 83, 75)
+        self.WHITE, self.GREEN, self.GREY = self.T1, self.POS, self.T2   # bring-up names
         self.d = Display(spi, cs=Pin(config.PIN_TFT_CS), dc=Pin(config.PIN_TFT_DC),
                          rst=_NoPin(), width=self.W, height=self.H,
                          rotation=config.TFT_ROTATION, mirror=config.TFT_MIRROR,
                          bgr=config.TFT_BGR)
-        self.big = XglcdFont("fonts/IBMPlexMono12x24.c", 12, 24)
+        self.f_label = AAFont("fonts/label.aaf")
+        self.f_body = AAFont("fonts/body.aaf")
+        self.f_strong = AAFont("fonts/strong.aaf")
+        self.f_title = AAFont("fonts/title.aaf")
+        self.f_num = AAFont("fonts/num.aaf")
         self._label = None
+        self._image = False
 
     # -------------------------------------------------- primitives
     def clear(self):
         self._label = None
         self.d.clear(self.BG)
 
-    def text(self, x, y, s, color=None, bg=None):
-        # 8x8 text is opaque; give it the colour it sits on. Rows wider than 320 px
-        # wrap into garbage on this panel, so clip.
-        s = s[:max(0, (self.W - x) // 8)]
-        self.d.draw_text8x8(x, y, s, self.WHITE if color is None else color,
-                            self.BG if bg is None else bg)
+    def put(self, font, x, y, s, color=None, bg=None, track=0, align="l", max_w=None):
+        color = self.T1 if color is None else color
+        bg = self.BG if bg is None else bg
+        if align != "l":
+            w = font.measure(s, track)
+            x = x - w if align == "r" else x - w // 2
+        return font.draw(self.d, x, y, s, color, bg, track, max_w)
 
-    def ctext(self, y, s, color=None, bg=None):
-        self.text(max(0, (self.W - 8 * len(s)) // 2), y, s, color, bg)
+    def label(self, x, y, s, color=None, align="l", bg=None):
+        """Small caps-style label: uppercase, tracked out."""
+        return self.put(self.f_label, x, y, s.upper(), self.T3 if color is None else color,
+                        bg, 1, align)
+
+    # kept for bringup.py
+    def text(self, x, y, s, color=None, bg=None):
+        self.put(self.f_body, x, y, s, color, bg, max_w=self.W - x)
 
     def title(self, x, y, s, color=None, bg=None):
-        s = s[:max(0, (self.W - x) // 12)]
-        self.d.draw_text(x, y, s, self.big, self.WHITE if color is None else color,
-                         self.BG if bg is None else bg)
+        self.put(self.f_title, x, y, s, color, bg, max_w=self.W - x)
 
-    def center_title(self, y, s, color=None, bg=None):
-        self.title(max(0, (self.W - self.big.measure_text(s)) // 2), y, s, color, bg)
+    def hair(self, y, x0=None, x1=None):
+        x0 = self.M if x0 is None else x0
+        x1 = self.W - self.M if x1 is None else x1
+        self.d.fill_rectangle(x0, y, x1 - x0, 1, self.HAIR)
 
-    def text2x(self, x, y, s, color=None, bg=None):
-        """8x8 font doubled to 16x16, for mid-size labels on static screens."""
-        import framebuf
-        s = s[:max(0, (self.W - x) // 16)]
-        w = 8 * len(s)
-        if not w:
-            return
-        src = framebuf.FrameBuffer(bytearray(w), w, 8, framebuf.MONO_HLSB)
-        src.text(s, 0, 0, 1)
-        fg = self.WHITE if color is None else color
-        bgc = self.BG if bg is None else bg
-        f = bytes(((fg >> 8) & 0xFF, fg & 0xFF))
-        b = bytes(((bgc >> 8) & 0xFF, bgc & 0xFF))
-        row = bytearray(4 * w)
-        for yy in range(8):
-            for xx in range(w):
-                px = f if src.pixel(xx, yy) else b
-                i = 4 * xx
-                row[i:i + 2] = px
-                row[i + 2:i + 4] = px
-            self.d.block(x, y + 2 * yy, x + 2 * w - 1, y + 2 * yy + 1, row + row)
+    def dot(self, cx, cy, color, r=3):
+        self.d.fill_circle(cx, cy, r, color)
 
-    def ctext2x(self, y, s, color=None, bg=None):
-        self.text2x(max(0, (self.W - 16 * len(s)) // 2), y, s, color, bg)
+    def line_bar(self, x, y, w, frac, color, h=2, track=None):
+        frac = 0 if frac < 0 else 1 if frac > 1 else frac
+        f = int(w * frac)
+        if f:
+            self.d.fill_rectangle(x, y, f, h, color)
+        if w - f:
+            self.d.fill_rectangle(x + f, y, w - f, h, self.HAIR if track is None else track)
 
-    def rrect(self, x, y, w, h, color, r=6):
-        d = self.d
-        d.fill_rectangle(x + r, y, w - 2 * r, h, color)
-        d.fill_rectangle(x, y + r, r, h - 2 * r, color)
-        d.fill_rectangle(x + w - r, y + r, r, h - 2 * r, color)
-        for cx, cy in ((x + r, y + r), (x + w - r - 1, y + r),
-                       (x + r, y + h - r - 1), (x + w - r - 1, y + h - r - 1)):
-            d.fill_circle(cx, cy, r, color)
-
-    def arrow(self, cx, y, up, color, size=5):
-        """Solid triangle, apex up (above the mean) or down (below)."""
+    def arrow(self, cx, y, up, color, size=4):
         for i in range(size):
             w = 2 * (i if up else size - 1 - i) + 1
             self.d.fill_rectangle(cx - w // 2, y + i, w, 1, color)
 
-    def bar(self, x, y, w, h, frac, color=None, track=None):
-        frac = 0 if frac < 0 else 1 if frac > 1 else frac
-        fill = int(w * frac)
-        if fill:
-            self.d.fill_rectangle(x, y, fill, h, self.ACCENT if color is None else color)
-        if w - fill:
-            self.d.fill_rectangle(x + fill, y, w - fill, h, self.LINE if track is None else track)
-
     def header(self, status, color=None):
-        self.d.fill_rectangle(0, 0, self.W, self.HEADER, self.PANEL)
-        self.d.fill_rectangle(0, self.HEADER, self.W, 1, self.LINE)
-        self.d.fill_circle(13, 13, 4, self.ACCENT)
-        self.text(24, 9, "NeuroLinguist Edge", self.WHITE, self.PANEL)
-        if status:
-            col = self.GREY if color is None else color
-            w = 8 * len(status) + 14
-            self.d.fill_rectangle(self.W - w - 6, 5, w, 16, self.BG)   # plain: cheap during REC
-            self.text(self.W - w + 1, 9, status, col, self.BG)
+        M = self.M
+        self.label(M, 14, "NeuroLinguist Edge", self.T2)
+        col = self.T2 if color is None else color
+        w = self.label(self.W - M, 14, status, col, align="r")
+        self.dot(self.W - M - w - 9, 20, col)
+        self.hair(36)
 
-    def steps(self, current, y=58):
-        """Pipeline tracker: Record > Send > Analyze > Result."""
-        n = len(self.STEPS)
-        x0, x1 = 40, self.W - 40
-        gap = (x1 - x0) // (n - 1)
-        for i in range(n - 1):
-            col = self.GREEN if i < current else self.LINE
-            self.d.fill_rectangle(x0 + i * gap, y - 1, gap, 3, col)
+    def stepper(self, current, y=52):
+        M = self.M
+        seg = (self.W - 2 * M - 3 * 8) // 4
         for i, name in enumerate(self.STEPS):
-            cx = x0 + i * gap
-            if i < current:
-                self.d.fill_circle(cx, y, 8, self.GREEN)
-            elif i == current:
-                self.d.fill_circle(cx, y, 10, self.ACCENT)
-                self.d.fill_circle(cx, y, 4, self.WHITE)
-            else:
-                self.d.fill_circle(cx, y, 8, self.LINE)
-                self.d.fill_circle(cx, y, 5, self.BG)
-            col = self.WHITE if i == current else self.GREEN if i < current else self.DIM
-            self.text(cx - 4 * len(name), y + 16, name, col)
+            x = M + i * (seg + 8)
+            col = self.ACCENT if i == current else self.T2 if i < current else self.HAIR
+            self.d.fill_rectangle(x, y, seg, 2, col)
+            tc = self.T1 if i == current else self.T2 if i < current else self.T3
+            self.label(x, y + 8, name, tc)
 
-    @staticmethod
-    def _px(color):
-        return bytes(((color >> 8) & 0xFF, color & 0xFF))
+    def wrap(self, font, msg, width):
+        out, cur = [], ""
+        for word in msg.split():
+            trial = word if not cur else cur + " " + word
+            if font.measure(trial) <= width:
+                cur = trial
+            else:
+                if cur:
+                    out.append(cur)
+                cur = word
+        if cur:
+            out.append(cur)
+        return out
 
     @staticmethod
     def _pretty(name):
         name = (name or "").replace("_", " ").strip()
-        return (name[:1].upper() + name[1:])[:22]
-
-    def _wrap(self, msg, width=36, lines=6):
-        out, cur = [], ""
-        for word in msg.split():
-            while len(word) > width:                 # break very long tokens
-                out.append(word[:width])
-                word = word[width:]
-            if len(cur) + len(word) + (1 if cur else 0) > width:
-                out.append(cur)
-                cur = word
-            else:
-                cur = word if not cur else cur + " " + word
-        if cur:
-            out.append(cur)
-        return out[:lines]
+        return name[:1].upper() + name[1:]
 
     # -------------------------------------------------- screens
     def idle(self, vbat, queued, store, max_s):
+        M = self.M
         self.clear()
-        self.header("READY", self.GREEN)
-        self.center_title(52, "NeuroLinguist")
-        self.center_title(80, "Edge", self.ACCENT)
-        self.ctext(116, "Speech-based cognitive screening", self.GREY)
-        self.rrect(50, 140, 220, 40, self.PANEL, r=8)
-        self.d.fill_circle(76, 160, 7, self.ACCENT)
-        self.text(92, 156, "Press SW38 to begin", self.WHITE, self.PANEL)
-        self.d.fill_rectangle(0, 212, self.W, 1, self.LINE)
-        self.text(10, 222, "Up to {} s".format(max_s), self.GREY)
-        self.text(118, 222, "microSD" if store == "sd" else "RAM + flash", self.DIM)
-        if queued:
-            self.text(214, 222, "{} queued".format(queued), self.AMBER)
-        elif vbat < config.LOW_BATTERY_V and vbat > 2.5:   # real battery only
-            self.text(226, 222, "LOW BATT", self.RED)
+        self.header("Ready", self.POS)
+        self.put(self.f_title, M, 62, "Speech screening")
+        self.put(self.f_body, M, 98, "Picture description task", self.T2)
+        self.put(self.f_body, M, 118, "Speak for up to {} seconds".format(max_s), self.T3)
+        self.hair(196)
+        self.put(self.f_strong, M, 210, "Press SW38 to begin")
+        right = "{} queued".format(queued) if queued else ("microSD" if store == "sd" else "RAM capture")
+        self.label(self.W - M, 214, right, self.NEG if queued else self.T3, align="r")
+        if not queued and 2.5 < vbat < config.LOW_BATTERY_V:     # real battery only
+            self.label(self.W - M, 180, "Battery low", self.RED, align="r")
 
     def stimulus(self, path):
+        M = self.M
         if path:
             try:
                 self.d.draw_image(path, 0, 0, self.W, self.H)
@@ -223,121 +183,127 @@ class TftScreen:
                 pass
         self._image = False
         self.clear()
-        self.header("PROMPT", self.ACCENT)
-        self.ctext2x(52, "Picture task", self.WHITE)
-        self.rrect(30, 84, 260, 92, self.PANEL, r=8)
-        self.ctext(98, "Look at the picture card.", self.WHITE, self.PANEL)
-        self.ctext(118, "Describe everything you see", self.GREY, self.PANEL)
-        self.ctext(134, "happening in the scene, in", self.GREY, self.PANEL)
-        self.ctext(150, "as much detail as you can.", self.GREY, self.PANEL)
+        self.header("Instructions", self.ACCENT)
+        self.put(self.f_title, M, 58, "Describe the picture")
+        y = 98
+        for line in self.wrap(self.f_body, "Look at the picture card and describe everything you "
+                              "see happening, in as much detail as you can.", self.W - 2 * M):
+            self.put(self.f_body, M, y, line, self.T2)
+            y += 20
         return False
 
     def countdown(self, n):
-        self.d.fill_rectangle(0, 192, self.W, 48, self.PANEL)
-        self.d.fill_rectangle(0, 192, self.W, 1, self.LINE)
-        self.text(16, 212, "Recording starts in", self.GREY, self.PANEL)
-        self.d.fill_circle(260, 216, 17, self.ACCENT)
-        self.title(260 - self.big.measure_text(str(n)) // 2, 204, str(n), self.WHITE, self.ACCENT)
+        M = self.M
+        self.d.fill_rectangle(0, 188, self.W, 52, self.BG)
+        self.hair(188, 0, self.W)
+        self.label(M, 210, "Recording begins in", self.T2)
+        self.d.fill_rectangle(self.W - M - 40, 196, 40, 36, self.BG)
+        self.put(self.f_title, self.W - M, 200, str(n), self.T1, align="r")
 
     def recording(self, elapsed, total, peak):
-        # Runs inside the capture loop (1 Hz): only the timer and meter are redrawn.
+        # Inside the capture loop at 1 Hz: timer text + two thin bars only.
+        M = self.M
         if self._label != "rec":
-            self.d.fill_rectangle(0, 192, self.W, 48, self.PANEL)
-            self.d.fill_rectangle(0, 192, self.W, 1, self.LINE)
-            self.d.fill_circle(18, 208, 6, self.RED)
-            self.text(30, 205, "REC", self.RED, self.PANEL)
-            self.text(16, 225, "press SW38 to stop", self.DIM, self.PANEL)
-            if not getattr(self, "_image", False):
-                self.header("RECORDING", self.RED)
+            self.d.fill_rectangle(0, 188, self.W, 52, self.BG)
+            self.hair(188, 0, self.W)
+            self.dot(M + 3, 204, self.RED)
+            self.label(M + 12, 198, "Recording", self.RED)
+            self.label(self.W - M, 198, "SW38 to stop", self.T3, align="r")
+            self.label(176, 218, "Level", self.T3)
+            self.put(self.f_body, 58, 214, "/ {:d}:{:02d}".format(total // 60, total % 60), self.T3)
+            if not self._image:
+                self.d.fill_rectangle(0, 0, self.W, 36, self.BG)
+                self.header("Recording", self.RED)
             self._label = "rec"
-        self.text(62, 205, "{:d}:{:02d} / {:d}:{:02d}".format(
-            elapsed // 60, elapsed % 60, total // 60, total % 60), self.WHITE, self.PANEL)
-        # 12-segment level meter, sent as ONE block (one SPI burst instead of 12)
-        level = peak / 32767
-        lit = int(level * 12 + 0.5)
-        gap = self._px(self.PANEL) * 3
-        row = b""
-        for i in range(12):
-            col = (self.RED if i >= 11 else self.AMBER if i >= 9 else self.GREEN) if i < lit else self.LINE
-            row += self._px(col) * 8 + (gap if i < 11 else b"")
-        self.d.block(176, 202, 176 + 128, 215, row * 14)   # 12x8 + 11x3 = 129 px
-        self.bar(176, 224, 130, 4, elapsed / max(total, 1), self.ACCENT, self.LINE)
+        self.put(self.f_strong, M, 214, "{:d}:{:02d}".format(elapsed // 60, elapsed % 60),
+                 max_w=50)
+        self.line_bar(218, 223, self.W - M - 218, peak / 32767, self.T1, h=3)
+        self.line_bar(0, 238, self.W, elapsed / max(total, 1), self.ACCENT, h=2,
+                      track=self.BG)
+
+    _DETAIL = {
+        "Saving": "Writing the recording to storage",
+        "Connecting": "Joining the network",
+        "Uploading": "Sending audio to the analysis server",
+    }
 
     def progress(self, label, frac):
-        step = 0 if label == "Saving" else 1
-        if self._label != label:                 # static parts once per label
+        M = self.M
+        if self._label != label:
             self.clear()
-            self.header("SENDING" if step else "SAVING", self.ACCENT)
-            self.steps(step)
-            self.ctext2x(116, label, self.WHITE)
+            self.header("Saving" if label == "Saving" else "Sending", self.ACCENT)
+            self.stepper(0 if label == "Saving" else 1)
+            self.put(self.f_title, M, 100, label)
+            self.put(self.f_body, M, 136, self._DETAIL.get(label, ""), self.T2)
             self._label = label
-        self.bar(40, 152, 240, 10, frac)
-        self.ctext(172, "{:3d}%".format(int(frac * 100)), self.GREY)
+        self.d.fill_rectangle(self.W - M - 50, 170, 50, 13, self.BG)
+        self.label(self.W - M, 170, "{:d}%".format(int(frac * 100)), self.T2, align="r")
+        self.line_bar(M, 190, self.W - 2 * M, frac, self.ACCENT)
 
     def waiting(self, seconds):
+        M = self.M
         if self._label != "wait":
             self.clear()
-            self.header("ANALYZING", self.AMBER)
-            self.steps(2)
-            self.ctext2x(108, "Analyzing speech", self.WHITE)
-            self.rrect(24, 140, 272, 44, self.PANEL, r=8)
-            self.ctext(150, "filter > Whisper ASR > CHAT", self.GREY, self.PANEL)
-            self.ctext(166, "> 32 features > classifier", self.GREY, self.PANEL)
+            self.header("Analyzing", self.ACCENT)
+            self.stepper(2)
+            self.put(self.f_title, M, 96, "Analyzing speech")
+            y = 134
+            for line in ("Noise reduction and normalization",
+                         "Whisper transcription with word timing",
+                         "CHAT transcript, 32 speech features",
+                         "Task-routed ensemble classifier"):
+                self.dot(M + 2, y + 9, self.T3, r=1)
+                self.put(self.f_body, M + 12, y, line, self.T2, max_w=self.W - 2 * M - 12)
+                y += 20
             self._label = "wait"
-        self.ctext(204, " {:3d} s ".format(seconds), self.DIM)
+        self.d.fill_rectangle(self.W - M - 60, 222, 60, 13, self.BG)
+        self.label(self.W - M, 222, "{:d} s elapsed".format(seconds), self.T3, align="r")
 
     def result(self, res):
+        M = self.M
         self.clear()
-        label = res.get("prediction") or "?"
+        label = res.get("prediction") or "Unknown"
         conf = res.get("confidence")
-        good = label == "Control"
-        col = self.GREEN if good else self.AMBER
-        self.header("RESULT", col)
-        # banner
-        self.rrect(12, 34, 296, 46, col, r=8)
-        self.title(26, 45, label.upper(), self.BG, col)
+        col = self.POS if label == "Control" else self.NEG
+        self.header("Complete", col)
+        self.label(M, 50, "Screening result")
+        self.dot(M + 4, 82, col, r=4)
+        self.put(self.f_title, M + 16, 68, label)
         if conf is not None:
-            pct = "{:.0f}%".format(conf)
-            self.title(296 - self.big.measure_text(pct), 45, pct, self.BG, col)
-        # confidence bar
-        self.text(14, 90, "Model confidence", self.GREY)
-        self.bar(150, 90, 156, 8, (conf or 0) / 100, col)
-        # features: deviation from the training mean (z), as a bar around 0 plus an
-        # arrow: up = above the mean, down = below
-        self.text(14, 112, "Key speech markers", self.GREY)
-        self.arrow(214, 113, True, self.ACCENT)
-        self.arrow(226, 114, False, self.AMBER)
-        self.text(236, 112, "vs mean", self.DIM)
-        self.d.fill_rectangle(14, 122, 292, 1, self.LINE)
-        y = 130
-        mid = 234
+            self.put(self.f_num, self.W - M, 44, "{:.0f}%".format(conf), align="r")
+        self.label(self.W - M, 98, "Confidence", align="r")
+        self.line_bar(M, 116, self.W - 2 * M, (conf or 0) / 100, col)
+        self.label(M, 130, "Speech markers")
+        self.label(self.W - M, 130, "z vs population mean", align="r")
+        y = 148
+        mid = 212
         for f in res.get("top_features", [])[:3]:
             z = f.get("z_score") or 0
-            bc = self.ACCENT if z > 0 else self.AMBER
-            self.text(14, y + 3, self._pretty(f.get("name")), self.WHITE)
-            self.d.fill_rectangle(mid, y, 1, 14, self.DIM)
-            w = int(min(abs(z), 4.0) / 4.0 * 30)
+            self.put(self.f_body, M, y, self._pretty(f.get("name")), self.T1, max_w=mid - M - 30)
+            self.d.fill_rectangle(mid, y + 3, 1, 12, self.HAIR)
+            w = int(min(abs(z), 4.0) / 4.0 * 32)
             if w:
-                self.d.fill_rectangle(mid + 2 if z > 0 else mid - 1 - w, y + 3, w, 8, bc)
+                self.d.fill_rectangle(mid + 2 if z > 0 else mid - 1 - w, y + 7, w, 4, self.T2)
             if z:
-                self.arrow(275, y + 4, z > 0, bc)
-            self.text(284, y + 3, "{:+.1f}".format(z), self.GREY)
-            y += 22
-        self.d.fill_rectangle(0, 212, self.W, 1, self.LINE)
-        self.text(10, 222, "Screening aid, not a diagnosis", self.DIM)
-        self.text(266, 222, "SW38>", self.ACCENT)
+                self.arrow(self.W - M - 42, y + 7, z > 0, self.ACCENT if z > 0 else self.NEG)
+            self.put(self.f_strong, self.W - M, y, "{:+.1f}".format(z), self.T1, align="r")
+            y += 20
+        self.hair(212)
+        self.label(M, 222, "Screening aid, not a diagnosis")
+        self.label(self.W - M, 222, "SW38", self.T2, align="r")
 
     def error(self, msg):
+        M = self.M
         self.clear()
-        self.header("ERROR", self.RED)
-        self.rrect(12, 38, 296, 36, self.RED, r=8)
-        self.title(24, 44, "Something failed", self.WHITE, self.RED)
-        y = 90
-        for line in self._wrap(msg):
-            self.text(16, y, line, self.WHITE)
-            y += 14
-        self.d.fill_rectangle(0, 212, self.W, 1, self.LINE)
-        self.text(10, 222, "Press SW38 to go back", self.ACCENT)
+        self.header("Error", self.RED)
+        self.label(M, 50, "Session interrupted")
+        self.put(self.f_title, M, 66, "Something went wrong")
+        y = 108
+        for line in self.wrap(self.f_body, msg, self.W - 2 * M)[:4]:
+            self.put(self.f_body, M, y, line, self.T2)
+            y += 20
+        self.hair(212)
+        self.label(M, 222, "SW38 to return", self.T2)
 
 
 # ====================================================================== OLED
