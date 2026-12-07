@@ -33,6 +33,10 @@ class ptr16:  # noqa: N801
     pass
 
 
+class ptr8:  # noqa: N801 - byte view: bytearray indexing already matches
+    pass
+
+
 def viper(fn):
     ann = fn.__annotations__
 
@@ -55,7 +59,7 @@ micropython.viper = viper
 micropython.native = lambda f: f
 micropython.const = lambda x: x
 import builtins  # noqa: E402
-builtins.ptr32, builtins.ptr16 = ptr32, ptr16
+builtins.ptr32, builtins.ptr16, builtins.ptr8 = ptr32, ptr16, ptr8
 
 
 # ------------------------------------------------------------------ machine

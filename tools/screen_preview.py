@@ -25,6 +25,8 @@ mp = types.ModuleType("micropython")
 mp.const = lambda x: x
 mp.viper = mp.native = lambda f: f
 sys.modules["micropython"] = mp
+import builtins  # noqa: E402
+builtins.ptr8 = builtins.ptr16 = builtins.ptr32 = object   # viper annotations (bytes view)
 
 fb = types.ModuleType("framebuf")
 fb.RGB565, fb.MONO_HLSB, fb.MONO_VLSB = 1, 3, 0
@@ -187,20 +189,20 @@ shots.append(snap("03_recording"))
 scr.progress("Saving", 0.4); shots.append(snap("04_saving"))
 scr.progress("Uploading", 0.7); shots.append(snap("05_uploading"))
 scr.waiting(12); shots.append(snap("06_analyzing"))
-res = {"prediction": "Dementia", "confidence": 88.0, "top_features": [
-    {"name": "filler_rate", "z_score": 4.5}, {"name": "repetition_rate", "z_score": 4.5},
-    {"name": "pitch_range", "z_score": -4.2}],
-    "features": [
-    {"name": "filler_rate", "z": 4.5, "pct": 99.9, "value": 0.083, "mean": 0.021},
-    {"name": "pitch_range", "z": -4.2, "pct": 0.1, "value": 61.2, "mean": 150.3},
-    {"name": "information_unit_coverage", "z": -1.3, "pct": 9.7, "value": 0.31, "mean": 0.52},
-    {"name": "words_per_utterance", "z": 0.6, "pct": 72.6, "value": 11.4, "mean": 9.8}]}
+feats = [
+    ("filler_rate", 4.5, 99.9, 0.083, 0.021), ("repetition_rate", 4.5, 99.9, 0.05, 0.01),
+    ("pitch_range", -4.2, 0.1, 61.2, 150.3), ("fragment_rate", 2.1, 98.2, 0.03, 0.01),
+    ("information_unit_coverage", -1.3, 9.7, 0.31, 0.52), ("pitch_variability", -1.1, 13.6, 21.4, 31.0),
+    ("words_per_utterance", 0.6, 72.6, 11.4, 9.8), ("mean_pause_duration", 0.4, 65.5, 0.62, 0.55)]
+res = {"prediction": "Dementia", "confidence": 88.0,
+       "top_features": [{"name": n, "z_score": z} for n, z, *_ in feats[:3]],
+       "features": [{"name": n, "z": z, "pct": p, "value": v, "mean": m} for n, z, p, v, m in feats]}
 scr.result(res); shots.append(snap("07_result_dementia"))
 scr.result({"prediction": "Control", "confidence": 71.0, "top_features": [
     {"name": "syntactic_complexity", "z_score": 3.2}, {"name": "pitch_variability", "z_score": -2.3},
     {"name": "words_per_utterance", "z_score": 2.1}]}); shots.append(snap("08_result_control"))
-for i in range(4):
-    scr.marker(res, i, 4); shots.append(snap("{:02d}_marker{}".format(9 + i, i + 1)))
+for pg in range(2):
+    scr.markers(res, pg); shots.append(snap("{:02d}_markers{}".format(9 + pg, pg + 1)))
 scr.error("WiFi: could not join iPhone"); shots.append(snap("13_error"))
 
 cols = 4

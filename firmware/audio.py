@@ -22,41 +22,52 @@ def _to16(src: ptr32, dst: ptr16, n: int):
 def _to16_at(src: ptr32, dst: ptr16, off: int, n: int) -> int:
     # Same conversion, written straight into the RAM recording at sample offset `off`
     # (no slice copy: memoryview slice assignment into a 1.8 MB buffer is far too slow).
-    # Returns the block's peak magnitude.
-    m = 0
+    # Returns half the block's peak-to-peak swing: the level meter's input. The SPH0645
+    # has a large DC offset, so a plain peak would sit near -16 dBFS even in silence.
+    lo = 32767
+    hi = -32768
     for i in range(n):
         v = src[i] >> 16
         dst[off + i] = v
         v = v & 0xFFFF
         if v > 32767:
-            v = 65536 - v
-        if v > m:
-            m = v
-    return m
+            v = v - 65536
+        if v < lo:
+            lo = v
+        if v > hi:
+            hi = v
+    return (hi - lo) >> 1
 
 
 @micropython.viper
 def _peak16(buf: ptr16, n: int) -> int:
-    m = 0
+    # Half peak-to-peak (DC-free), as _to16_at.
+    lo = 32767
+    hi = -32768
     for i in range(n):
         v = buf[i]
-        if v > 32767:             # ptr16 reads unsigned; fold to magnitude
-            v = 65536 - v
-        if v > m:
-            m = v
-    return m
+        if v > 32767:             # ptr16 reads unsigned; make it signed
+            v = v - 65536
+        if v < lo:
+            lo = v
+        if v > hi:
+            hi = v
+    return (hi - lo) >> 1
 
 
 @micropython.viper
 def _peak32(buf: ptr32, n: int) -> int:
-    m = 0
+    lo = 32767
+    hi = -32768
     for i in range(n):
         v = (buf[i] >> 16) & 0xFFFF
         if v > 32767:
-            v = 65536 - v
-        if v > m:
-            m = v
-    return m
+            v = v - 65536
+        if v < lo:
+            lo = v
+        if v > hi:
+            hi = v
+    return (hi - lo) >> 1
 
 
 def wav_header(data_bytes, rate=config.SAMPLE_RATE, bits=config.BITS, channels=1):

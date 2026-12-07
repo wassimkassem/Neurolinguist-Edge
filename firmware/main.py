@@ -38,13 +38,14 @@ def wait_press():
 
 def browse(scr, res):
     """After the result: tap SW38 for the next marker page, hold it to finish."""
-    feats = res.get("features") or []
-    i = 0
+    n = len(res.get("features") or [])
+    pages = (n + scr.PER_PAGE - 1) // scr.PER_PAGE
+    page = 0
     while True:
-        if wait_press() >= 700 or i >= len(feats):
+        if wait_press() >= 700 or page >= pages:
             return
-        scr.marker(res, i, len(feats))
-        i += 1
+        scr.markers(res, page)
+        page += 1
 
 
 def send_and_show(scr, path):
@@ -57,7 +58,7 @@ def send_and_show(scr, path):
     scr.clear()
     res = net.wait_result(sid, on_wait=scr.waiting)
     scr.result(res)
-    if hasattr(scr, "marker"):
+    if hasattr(scr, "markers"):
         browse(scr, res)
     else:
         wait_press()
