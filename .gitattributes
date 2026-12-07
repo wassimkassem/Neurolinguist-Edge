@@ -6,3 +6,4 @@ classifier/notebooks/** linguist-documentation
 docs/** linguist-documentation
 firmware/lib/** linguist-vendored
 firmware/fonts/** linguist-vendored
+classifier/docs/poster.html linguist-detectable=false
