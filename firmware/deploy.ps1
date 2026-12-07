@@ -42,7 +42,8 @@ foreach ($d in @("lib", "fonts")) { mpremote connect $Port fs mkdir ":$d" 2>$nul
 $files = @(
     "lib/ili9341.py", "lib/xglcd_font.py", "lib/sdcard.py", "lib/ssd1306.py",
     "fonts/IBMPlexMono12x24.c",
-    "config.py", "secrets.py", "audio.py", "storage.py", "display.py", "net.py", "bringup.py"
+    "fonts/label.aaf", "fonts/body.aaf", "fonts/strong.aaf", "fonts/title.aaf", "fonts/num.aaf",
+    "config.py", "secrets.py", "audio.py", "storage.py", "aafont.py", "display.py", "net.py", "bringup.py"
 )
 if ($NoMain) { mpremote connect $Port fs rm ":main.py" 2>$null | Out-Null } else { $files += "main.py" }
 
