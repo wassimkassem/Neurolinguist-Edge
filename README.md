@@ -9,13 +9,19 @@ An ESP32 records a spoken description of the Cookie Theft picture. A cloud bridg
 Columbia University · EECS E4764 AIoT · Fall 2026
 Wassim Kassem · Parnika Dasgupta · Sashank Raja
 
-[Report (PDF)](docs/NeuroLinguist_Edge_report.pdf) · [Wiring](firmware/WIRING.md) · [Run it](#run-it) · [Results](#results)
+[Demo video](https://youtu.be/Hqk4wMhSSsA) · [Report (PDF)](docs/NeuroLinguist_Edge_report.pdf) · [Wiring](firmware/WIRING.md) · [Run it](#run-it) · [Results](#results)
 
 ![Python](https://img.shields.io/badge/Python-3.11-blue) ![MicroPython](https://img.shields.io/badge/MicroPython-1.29%20SPIRAM-2b2728) ![ESP32](https://img.shields.io/badge/ESP32-Feather%20V2-e7352c) ![Docker](https://img.shields.io/badge/Docker-compose-2496ed) ![License](https://img.shields.io/badge/License-MIT-yellow)
 
 </div>
 
 > Research and educational screening prototype. Not a diagnostic device.
+
+## Demo
+
+[![Neurolinguist - Edge demo video](https://img.youtube.com/vi/Hqk4wMhSSsA/hqdefault.jpg)](https://youtu.be/Hqk4wMhSSsA)
+
+*Overview of the system, then two live runs on the device: imitated impaired speech, then normal speech.*
 
 ![Device screens: idle, recording with live microphone, result, marker curves](docs/img/ui_screens.png)
 
